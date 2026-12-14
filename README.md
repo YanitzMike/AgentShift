@@ -1,24 +1,18 @@
-# AgentShift
-
-Switch between Claude Code and Codex in the same Git checkout. Review what changed before handing off. No runtime dependencies.
-
-**0.2.0 beta**  ·  MIT  ·  Node.js 22+  ·  macOS / Linux  ·  [Русский](START-RU.md)
-
-| Save | Review | Continue |
-| --- | --- | --- |
-| Up to 6 messages, notes and 40 paths | Compare branch, HEAD and dirty file metadata | Start a fresh client after confirmation |
-
-> Example handoff after another developer's commit
->
-> **Saved** main @ c80e2c5411 → **Now** main @ 1621ca2413
->
-> **WARNING · Changed since export: commit**
->
-> Next step · Run the SKU regression test.
+<p align="center"><a href="https://yanitzmike.github.io/AgentShift/"><img src="docs/flow.webp" width="100%" alt="Two intertwined streams of blue and orange light"></a></p>
+<h1 align="center">AgentShift</h1>
+<p align="center"><strong>Switch agents. Keep context.</strong><br>Move a task between Claude Code and Codex in one Git checkout.</p>
+<p align="center"><a href="https://yanitzmike.github.io/AgentShift/#demo">Interactive demo</a> · <a href="#quick-start">Quick start</a> · <a href="START-RU.md">Русский</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.0 beta · MIT · Zero runtime dependencies</p>
 
 ## Quick start
 
-Node.js 22+, npm, Git, macOS or Linux. Install directly from GitHub with `npm install -g github:YanitzMike/AgentShift`. From the extracted source folder run `npm install -g .` and keep the folder in place, or install the packaged .tgz instead. In your project:
+Install with Node.js 22+, npm and Git on macOS or Linux.
+
+```sh
+npm install -g github:YanitzMike/AgentShift
+```
+
+In your project, save recent context, review changes and open a new Codex session.
 
 ```sh
 agentshift export --from claude --next "Reproduce the failing search test"
@@ -27,6 +21,8 @@ agentshift import --to codex
 ```
 
 For the reverse direction use `agentshift export --from codex` and `agentshift import --to claude`. Requires the target CLI on PATH and signed in. Answer y to start a fresh interactive session with the displayed prompt. Plain import just prints Markdown. No native history is modified.
+
+![Messages and notes move through Git review to a new CLI session](docs/handoff.svg)
 
 ## Try without a subscription
 

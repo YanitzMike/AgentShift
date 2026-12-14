@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 232" fill="none" font-family="Arial, sans-serif">
+<rect width="1080" height="232" rx="22" fill="#080b12"/>
+<g stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+<path stroke="#ff9966" d="M147 51h60v38h-31l-16 12V89h-13zM162 65h30m-30 11h16"/>
+<path stroke="#c3aeff" d="M519 60v26m42-24q0 14-18 14h-24"/><g stroke="#c3aeff"><circle cx="519" cy="51" r="8"/><circle cx="519" cy="96" r="8"/><circle cx="561" cy="53" r="8"/></g>
+<path stroke="#68bcff" d="M867 51h66v48h-66zM881 65l11 10-11 10m19 0h16"/>
+<path stroke="#525f72" stroke-width="2" d="M288 75h135l-8-8m8 8-8 8M650 75h135l-8-8m8 8-8 8"/>
+</g>
+<g text-anchor="middle" font-size="26" font-weight="bold" fill="white"><text x="180" y="149">Capture</text><text x="540" y="149">Review</text><text x="900" y="149">Continue</text></g>
+<g text-anchor="middle" font-size="20" fill="#b7bfce"><text x="180" y="184">Messages + notes</text><text x="540" y="184">Git changes</text><text x="900" y="184">New CLI session</text></g></svg>
