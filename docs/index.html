@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentShift · Local handoffs for Claude Code and Codex</title>
+<meta name="description" content="Review the last six messages and Git changes before switching coding agents. Local CLI for macOS and Linux.">
+<style>
+*{box-sizing:border-box}body{margin:auto;width:min(1160px,90%);background:#f7f7ef;color:#122d29;font:17px/1.55 system-ui,sans-serif}a{color:inherit;text-underline-offset:5px}header,footer,.bar,nav{display:flex;align-items:center;justify-content:space-between;gap:18px}header,footer{padding:24px 0;font-size:14px}header{border-bottom:1px solid #bccbc4}strong{font-size:22px;letter-spacing:-1px}strong i{display:inline-block;background:#134a3a;color:#c8ff77;border-radius:9px;padding:0 8px;margin-right:9px;font-style:normal}main{display:grid;grid-template-columns:1fr 1.15fr;align-items:center;gap:5%;padding:9% 0}h1{font-size:clamp(44px,5.4vw,76px);line-height:1.02;letter-spacing:-.065em;margin:22px 0}p{color:#49605a;max-width:45ch}small,code,pre,.bar{font:14px/1.7 ui-monospace,monospace}small{color:#206945;letter-spacing:1px}button{cursor:pointer;border:0;background:#c2fa76;color:#122d29;font:600 14px system-ui;padding:11px 15px;border-radius:8px}button:hover{background:white}article{min-width:0;background:#102c27;color:#e8f1e9;border-radius:20px;box-shadow:0 20px 55px #123d3026;overflow:hidden}.bar{border-bottom:1px solid #335149;padding:16px 22px;color:#bccec6}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:22px;margin:0}b{color:#c2fa76}em{color:#ffca86;font-style:normal}section{border-top:1px solid #bccbc4;padding:28px 0;display:grid;grid-template-columns:repeat(3,1fr);gap:5%}h2{font-size:20px;letter-spacing:-.6px}section p{font-size:15px}code{display:block;overflow-wrap:anywhere}footer{border-top:1px solid #bccbc4;flex-wrap:wrap}#copy{background:#194d3b;color:white;margin:15px 0 10px}#copy:hover{background:#27614e}@media(max-width:850px){main,section{display:block}article{margin-top:36px}pre,code,.bar{font-size:12px}.bar,pre{padding:16px}header,footer{font-size:12px}strong{font-size:18px}nav{gap:12px}section p{max-width:none}}
+</style>
+<header><strong><i>⇄</i>AgentShift</strong><nav><a href="#install">Install</a><a href="https://github.com/YanitzMike/AgentShift">GitHub ↗</a></nav></header>
+<main><div><small>CLI / 0.2.0 · BETA</small>
+<h1>Switch agents.<br>Keep context.</h1>
+<p>Move a task between Claude Code and Codex. Preview the conversation and check what changed in Git before you continue.</p>
+<button id="copy">Copy install command</button>
+<code id="install">npm install -g github:YanitzMike/AgentShift</code></div>
+<article><div class="bar"><span>● &nbsp; Handoff demo</span><button id="swap">Reverse direction ⇄</button></div>
+<pre aria-live="polite"><b>$</b> agentshift export --from <b id="source">claude</b>
+Saved locally · 2 messages · 1 changed path
+
+<b>$</b> agentshift import --to <b id="target">codex</b>
+Saved: main @ c80e2c5411
+Now: main @ 1621ca2413
+<em>WARNING · Changed since export: commit</em>
+
+<b>### user</b>
+Fix duplicate search results.
+<b>### assistant</b>
+Grouped by SKU. Regression test still pending.
+
+Send this prompt to <b id="dest">codex</b>? [y/N] ▍</pre></article></main>
+<section><div><small>01 / CAPTURE</small><h2>Stay in one checkout</h2><p>Save up to six recent messages and 40 changed paths. Add a decision or next step with a flag.</p></div><div><small>02 / REVIEW</small><h2>Catch changes</h2><p>Compare branch, commit and working tree metadata. Review for sensitive text. Automatic masking has limits.</p></div><div><small>03 / CONTINUE</small><h2>Choose what to send</h2><p>Preview locally or confirm a new client session. Its provider may receive the prompt. Clear the snapshot anytime.</p></div></section>
+<footer>macOS + Linux · Node.js 22+ · Git · MIT<a href="https://github.com/YanitzMike/AgentShift#quick-start">Read the guide ↗</a></footer>
+<script>
+const el=id=>document.getElementById(id)
+el('swap').onclick=()=>{const a=el('source').textContent;el('source').textContent=el('target').textContent;el('dest').textContent=el('target').textContent=a}
+el('copy').onclick=async()=>{try{await navigator.clipboard.writeText(el('install').textContent);el('copy').textContent='Copied ✓'}catch{window.getSelection().selectAllChildren(el('install'));el('copy').textContent='Select and copy below'}}
+</script></html>

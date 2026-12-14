@@ -1,0 +1,24 @@
+name: CLI tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+      - run: |
+          npm pack
+          npm install --offline --prefix "$RUNNER_TEMP/shift" -g ./*.tgz
+          "$RUNNER_TEMP/shift/bin/agentshift" --version

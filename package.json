@@ -1,0 +1,28 @@
+{
+  "name": "@yanitzmike/agentshift",
+  "version": "0.2.0",
+  "description": "Reviewable local handoffs between Codex and Claude Code",
+  "type": "module",
+  "bin": {
+    "agentshift": "cli.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "files": [
+    "cli.mjs",
+    "sessions.mjs",
+    "README.md",
+    "LICENSE",
+    "START-RU.md"
+  ],
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YanitzMike/AgentShift.git"
+  }
+}
