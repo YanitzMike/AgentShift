@@ -441,3 +441,38 @@ test('strict check reports machine-readable drift without showing the handoff',t
  })
  assert.doesNotMatch(changed.out,/private fixture note|untracked-private-name/)
 })
+
+test('branch identity detects branch switches without exposing redacted names or confusing tags',t=>{
+ const {cwd,home,call,run}=setup(t)
+ fs.writeFileSync(path.join(cwd,'fixture.txt'),'test')
+ assert.equal(run('git','add','fixture.txt').status,0)
+ assert.equal(run('git','-c','user.email=fixture@example.com','-c','user.name=Fixture','commit','-m','base').status,0)
+ const check=()=>call('import','--check','--json','--require-current')
+ const save=()=>assert.equal(call('export','--task','synthetic test').status,0)
+ const assertBranchDrift=()=>{
+   const r=check()
+   assert.equal(r.status,3)
+   assert.deepEqual(JSON.parse(r.out),{version:1,status:'drift',changes:['branch'],unavailable:[]})
+ }
+ const first='sk-'+'a'.repeat(16), next='sk-'+'b'.repeat(16)
+ assert.equal(run('git','switch','-c',first).status,0)
+ save()
+ assert.equal(run('git','tag',first).status,0)
+ assert.equal(check().status,0)
+ assert.equal(run('git','switch','-c',next).status,0)
+ assertBranchDrift()
+ assert.doesNotMatch(call('import').out,new RegExp(first+'|'+next))
+ assert.equal(run('git','switch','-c','detached').status,0)
+ save()
+ assert.equal(run('git','switch','--detach').status,0)
+ assertBranchDrift()
+
+ save()
+ const dir=path.join(home,'.agentshift')
+ const f=path.join(dir,fs.readdirSync(dir)[0])
+ const old=JSON.parse(fs.readFileSync(f,'utf8'))
+ delete old.git.branchStamp
+ fs.writeFileSync(f,JSON.stringify(old))
+ assert.equal(check().status,1)
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['branch'])
+})
