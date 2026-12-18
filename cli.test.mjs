@@ -266,6 +266,54 @@ test('detect new submodule work even when parent status is configured to ignore 
  })
 })
 
+test('detect edits and newly staged content inside an already-dirty direct submodule',t=>{
+ const {cwd,home,call,run}=setup(t)
+ const child='fixture module'
+ const modulePath=path.join(cwd,child)
+ fs.mkdirSync(modulePath)
+ const file=path.join(modulePath,'tracked.txt')
+ const inChild=(...args)=>run('git','-C',child,...args)
+ const commit=(message)=>['-c','user.email=test@example.org','-c','user.name=Demo','commit','-m',message]
+ assert.equal(inChild('init','-b','main').status,0)
+ fs.writeFileSync(file,'original')
+ assert.equal(inChild('add','tracked.txt').status,0)
+ assert.equal(inChild(...commit('base')).status,0)
+ assert.equal(run('git','add','--',child).status,0)
+ assert.equal(run('git',...commit('gitlink')).status,0)
+ const check=()=>call('import','--check','--json','--require-current')
+ const save=()=>assert.equal(call('export','--task','private fixture').status,0)
+ const assertDrift=()=>{
+   const result=check()
+   assert.equal(result.status,3)
+   assert.deepEqual(JSON.parse(result.out),{version:1,status:'drift',changes:['working_tree'],unavailable:[]})
+ }
+ fs.writeFileSync(file,'dirty before export')
+ const parentStatus=run('git','status','--porcelain').out
+ assert.match(parentStatus,/fixture module/)
+ save()
+ assert.equal(check().status,0)
+ fs.appendFileSync(file,' and after export')
+ assert.equal(run('git','status','--porcelain').out,parentStatus)
+ assertDrift()
+
+ assert.equal(inChild('add','tracked.txt').status,0)
+ save()
+ fs.appendFileSync(file,' and staged again')
+ assert.equal(inChild('add','tracked.txt').status,0)
+ assertDrift()
+
+ save()
+ const dir=path.join(home,'.agentshift')
+ const snapshotFile=path.join(dir,fs.readdirSync(dir)[0])
+ const old=JSON.parse(fs.readFileSync(snapshotFile,'utf8'))
+ delete old.git.submoduleWorkStamp
+ fs.writeFileSync(snapshotFile,JSON.stringify(old))
+ assert.equal(check().status,1)
+ const legacy=call('import','--check','--json')
+ assert.equal(legacy.status,0)
+ assert.deepEqual(JSON.parse(legacy.out).unavailable,['submodule_working_tree'])
+})
+
 test('JSON check returns stable codes without saved notes, file names or branch names',t=>{
  const {cwd,call,run}=setup(t)
  assert.equal(run('git','switch','-c','private-branch-name').status,0)
