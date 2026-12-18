@@ -607,3 +607,47 @@ test('nested submodule edits are detected even when already dirty and hidden by 
  assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['nested_submodules'])
  assert.equal(check().status,1)
 })
+
+test('changing an unresolved index stage reports drift without changing the working file',t=>{
+ const {cwd,home,call,run}=setup(t)
+ const file=path.join(cwd,'private-conflicted-file')
+ fs.writeFileSync(file,'common ancestor')
+ assert.equal(run('git','add','--','private-conflicted-file').status,0)
+ assert.equal(run('git','-c','user.email=fixture@example.org','-c','user.name=Fixture','commit','-m','base').status,0)
+ const oid=text=>{
+   const temp=path.join(home,'blob')
+   fs.writeFileSync(temp,text)
+   const result=run('git','hash-object','-w',temp)
+   assert.equal(result.status,0)
+   return result.out.trim()
+ }
+ const [base,ours,theirs,replacement]=['common ancestor','ours','theirs','other theirs'].map(oid)
+ const stage=(stage3)=>{
+   const data='0 '+base.replace(/./g,'0')+'\tprivate-conflicted-file\n'+[base,ours,stage3].map((id,i)=>'100644 '+id+' '+(i+1)+'\tprivate-conflicted-file\n').join('')
+   const z=spawnSync('git',['update-index','--index-info'],{cwd,input:data,env:{HOME:home,PATH:process.env.PATH},encoding:'utf8'})
+   assert.equal(z.status,0,z.stderr)
+ }
+ stage(theirs)
+ const status=run('git','status','--porcelain').out
+ const raw=run('git','diff','--cached','--raw','--no-abbrev').out
+ assert.match(status,/UU private-conflicted-file/)
+ assert.equal(call('export','--task','private handoff').status,0)
+ const check=()=>call('import','--check','--json','--require-current')
+ assert.equal(check().status,0)
+ stage(replacement)
+ assert.equal(fs.readFileSync(file,'utf8'),'common ancestor')
+ assert.equal(run('git','status','--porcelain').out,status)
+ assert.equal(run('git','diff','--cached','--raw','--no-abbrev').out,raw)
+ const drift=check()
+ assert.equal(drift.status,3)
+ assert.deepEqual(JSON.parse(drift.out),{version:1,status:'drift',changes:['staged_changes'],unavailable:[]})
+ assert.doesNotMatch(drift.out,/private-conflicted-file|private handoff/)
+ assert.equal(call('export','--task','private handoff').status,0)
+ const dir=path.join(home,'.agentshift')
+ const snapshotFile=path.join(dir,fs.readdirSync(dir)[0])
+ const saved=JSON.parse(fs.readFileSync(snapshotFile,'utf8'))
+ delete saved.git.conflictStamp
+ fs.writeFileSync(snapshotFile,JSON.stringify(saved))
+ assert.equal(check().status,1)
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['conflict_stages'])
+})

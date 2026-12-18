@@ -122,10 +122,13 @@ function snapshot(root) {
   // Keep the old text digest for legacy exports, and preserve exact staged path bytes for new ones.
   const indexBytesStamp=hash(staged);
   const indexStamp=hash(staged.toString('utf8').replace(/\n$/,''));
+  // A raw staged diff can report only U even when the candidate blobs changed.
+  const unmerged=status.some(record=>/^(DD|AU|UD|UA|DU|AA|UU)$/.test(record.toString('ascii',0,2)))
+  const conflictStamp=hash(unmerged?gitBytes('-C',root,'ls-files','--unmerged','--stage','-z'):'');
   const files=fileStamps(root,status)
   let head='unborn'
   try {head=git('rev-parse','--verify','HEAD')} catch {}
-  return {head,...branchIdentity(root),stamp:hash(JSON.stringify(files)),indexStamp,indexBytesStamp,...submoduleStamps(root),count:status.length,
+  return {head,...branchIdentity(root),stamp:hash(JSON.stringify(files)),indexStamp,indexBytesStamp,conflictStamp,...submoduleStamps(root),count:status.length,
     paths:status.slice(0,40).map(s=>s.toString('ascii',0,3)+clean(s.subarray(3).toString('utf8')).slice(0,200))}
 }
 
@@ -133,7 +136,8 @@ function changesSince(old,now) {
   const drift=[]
   if(old.branchStamp===undefined?old.branch!==now.branch:old.branchStamp!==now.branchStamp) drift.push('branch')
   if(old.head!==now.head) drift.push('commit')
-  if(old.indexBytesStamp!==undefined?old.indexBytesStamp!==now.indexBytesStamp:old.indexStamp!==undefined&&old.indexStamp!==now.indexStamp) drift.push('staged changes')
+  const stagedChanged=old.indexBytesStamp!==undefined?old.indexBytesStamp!==now.indexBytesStamp:old.indexStamp!==undefined&&old.indexStamp!==now.indexStamp
+  if(stagedChanged||(old.conflictStamp!==undefined&&old.conflictStamp!==now.conflictStamp)) drift.push('staged changes')
   if(old.stamp!==now.stamp||(old.submoduleWorkStamp!==undefined&&old.submoduleWorkStamp!==now.submoduleWorkStamp)) drift.push('working tree')
   if(old.submoduleStamp!==undefined&&old.submoduleStamp!==now.submoduleStamp) drift.push('submodule commits')
   if(old.nestedSubmoduleStamp!==undefined&&old.nestedSubmoduleStamp!==now.nestedSubmoduleStamp) drift.push('nested submodules')
@@ -152,6 +156,7 @@ function render(data,now,drift) {
     ...(old.branchStamp===undefined?['This snapshot predates exact branch detection. Export again to enable it.']:[]),
     ...(old.indexBytesStamp===undefined?['This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.']:[]),
     ...(old.nestedSubmoduleStamp===undefined?['This snapshot predates nested submodule detection. Export again to enable it.']:[]),
+    ...(old.conflictStamp===undefined?['This snapshot predates unresolved index stage detection. Export again to enable it.']:[]),
     '',...Object.entries(data.notes).map(([k,v])=>'## '+k+'\n'+v+'\n'),
     '## Changed paths at export ('+old.count+')',...old.paths,
     old.count>40?'… '+(old.count-40)+' more':'',
@@ -165,9 +170,10 @@ function printGitCheck(snapshot,drift,json) {
   if(snapshot.submoduleWorkStamp===undefined) unavailable.push('submodule working tree')
   if(snapshot.branchStamp===undefined) unavailable.push('branch')
   if(snapshot.nestedSubmoduleStamp===undefined) unavailable.push('nested submodules')
+  if(snapshot.conflictStamp===undefined) unavailable.push('conflict stages')
   if(json) {
     const codes={'branch':'branch','commit':'commit','staged changes':'staged_changes',
-      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules'}
+      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules','conflict stages':'conflict_stages'}
     console.log(JSON.stringify({version:1,status:drift.length?'drift':'no_drift_detected',
       changes:drift.map(x=>codes[x]),unavailable:unavailable.map(x=>codes[x])}))
   } else {
@@ -176,6 +182,7 @@ function printGitCheck(snapshot,drift,json) {
     if(unavailable.includes('staged changes')) console.log('This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.')
     if(unavailable.includes('submodule working tree')) console.log('This snapshot predates direct submodule edit detection. Export again to enable it.')
     if(unavailable.includes('nested submodules')) console.log('This snapshot predates nested submodule detection. Export again to enable it.')
+    if(unavailable.includes('conflict stages')) console.log('This snapshot predates unresolved index stage detection. Export again to enable it.')
     if(unavailable.includes('submodule commits')) console.log('This snapshot predates submodule commit detection. Export again to enable it.')
   }
   if(drift.length) process.exitCode=3
@@ -240,7 +247,7 @@ async function main() {
       !Array.isArray(g.paths)||g.paths.length>40||!g.paths.every(p=>typeof p==='string')||
       !Number.isInteger(g.count)||typeof g.head!=='string'||typeof g.branch!=='string'||
       !/^[a-f0-9]{64}$/.test(g.stamp)||(g.indexStamp!==undefined&&
-        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||(g.nestedSubmoduleStamp!==undefined&&(typeof g.nestedSubmoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.nestedSubmoduleStamp)))||typeof data.date!=='string'||
+        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||(g.nestedSubmoduleStamp!==undefined&&(typeof g.nestedSubmoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.nestedSubmoduleStamp)))||(g.conflictStamp!==undefined&&(typeof g.conflictStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.conflictStamp)))||typeof data.date!=='string'||
       !Object.entries(data.notes).every(([k,v])=>['task','next','error','decision'].includes(k)&&typeof v==='string'))
       throw Error()
   } catch {throw Error('Invalid snapshot. Export again to replace it.')}
@@ -254,7 +261,7 @@ async function main() {
       process.exitCode=3
       return
     }
-    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined)
+    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined||data.git.conflictStamp===undefined)
       throw Error('Snapshot lacks current Git checks. Export again before importing.')
   }
   if(v.check) return printGitCheck(data.git,drift,v.json)
