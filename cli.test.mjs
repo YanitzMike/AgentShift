@@ -169,6 +169,7 @@ test('legacy snapshots remain readable and report that a new export is needed',t
  const file=path.join(dir,fs.readdirSync(dir)[0])
  const saved=JSON.parse(fs.readFileSync(file,'utf8'))
  delete saved.git.indexStamp
+ delete saved.git.indexBytesStamp
  delete saved.git.submoduleStamp
  fs.writeFileSync(file,JSON.stringify(saved))
  const check=call('import','--check')
@@ -349,6 +350,7 @@ test('JSON check distinguishes an old snapshot from one with Git checks availabl
  const file=path.join(dir,fs.readdirSync(dir)[0])
  const stored=JSON.parse(fs.readFileSync(file,'utf8'))
  delete stored.git.indexStamp
+ delete stored.git.indexBytesStamp
  delete stored.git.submoduleStamp
  fs.writeFileSync(file,JSON.stringify(stored))
  const old=call('import','--check','--json')
@@ -509,4 +511,46 @@ test('linked worktrees keep snapshots and drift private to each checkout',t=>{
  assert.equal(other(...strict).status,1)
  assert.equal(call(...strict).status,0)
  assert.match(call('import').out,/primary fixture handoff/)
+})
+
+test('staging the same blob under distinct non-UTF-8 names reports staged drift',{skip:process.platform==='win32'},t=>{
+ const {home,cwd,call,run}=setup(t)
+ const env={HOME:home,PATH:process.env.PATH}
+ const add=spawnSync('git',['hash-object','-w','--stdin'],{cwd,env,input:'same staged blob',encoding:'utf8'})
+ assert.equal(add.status,0)
+ const oid=add.stdout.trim()
+ const zero='0'.repeat(oid.length)
+ const prefix='local-fixture-'
+ const probe=Buffer.concat([Buffer.from(cwd+'/'+prefix),Buffer.from([0xff])])
+ try {fs.writeFileSync(probe,'probe');fs.unlinkSync(probe)}
+ catch(error) {
+   if(error.code!=='EILSEQ') throw error
+   t.skip('This filesystem rejects non-UTF-8 filenames')
+   return
+ }
+ const rec=(mode,sha,byte)=>Buffer.concat([Buffer.from(mode+' '+sha+'\t'+prefix),Buffer.from([byte,0])])
+ const stage=(...records)=>spawnSync('git',['update-index','-z','--index-info'],{cwd,env,input:Buffer.concat(records),encoding:'utf8'})
+ const raw=()=>spawnSync('git',['diff','--cached','--raw','--no-abbrev','--no-renames','-z'],{cwd,env}).stdout
+ assert.equal(stage(rec('100644',oid,0xfe)).status,0)
+ const old=raw()
+ assert.equal(call('export','--task','private fixture').status,0)
+ assert.equal(stage(rec('0',zero,0xfe),rec('100644',oid,0xff)).status,0)
+ const now=raw()
+ assert.notDeepEqual(now,old)
+ assert.equal(now.toString('utf8'),old.toString('utf8'),'legacy UTF-8 comparison collapses the paths')
+ const check=(...opts)=>call('import','--check','--json',...opts)
+ const drift=check('--require-current')
+ assert.equal(drift.status,3)
+ assert.deepEqual(JSON.parse(drift.out),{version:1,status:'drift',changes:['staged_changes','working_tree'],unavailable:[]})
+ assert.doesNotMatch(drift.out,/local-fixture|private fixture/)
+ const dir=path.join(home,'.agentshift'), file=path.join(dir,fs.readdirSync(dir)[0])
+ const saved=JSON.parse(fs.readFileSync(file,'utf8'))
+ delete saved.git.indexBytesStamp
+ fs.writeFileSync(file,JSON.stringify(saved))
+ const legacy=check('--require-current')
+ assert.equal(legacy.status,3)
+ assert.deepEqual(JSON.parse(legacy.out),{version:1,status:'drift',changes:['working_tree'],unavailable:['staged_changes']})
+ assert.equal(stage(rec('0',zero,0xff),rec('100644',oid,0xfe)).status,0)
+ assert.equal(check('--require-current').status,1)
+ assert.deepEqual(JSON.parse(check().out).unavailable,['staged_changes'])
 })

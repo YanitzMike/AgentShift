@@ -48,7 +48,7 @@ For scripts, run `agentshift import --check --json`. On exit 0 or 3 it emits one
 {"version":1,"status":"drift","changes":["working_tree"],"unavailable":["submodule_commits"]}
 ```
 
-`status` is `no_drift_detected` or `drift`. Known change codes are `branch`, `commit`, `staged_changes`, `working_tree` and `submodule_commits`. An older snapshot can omit fingerprints, including `submodule_working_tree`: if `unavailable` is nonempty, export again before relying on those checks. Exit 1 emits no JSON and only a generic diagnostic to stderr; re-run without `--json` for local troubleshooting.
+`status` is `no_drift_detected` or `drift`. Known change codes are `branch`, `commit`, `staged_changes`, `working_tree` and `submodule_commits`. New exports preserve the exact filename bytes in the staged-change check, including non-UTF-8 Git paths. Older exports can still report known changes but need a fresh export for complete strict checks. An older snapshot can omit fingerprints, including `staged_changes` or `submodule_working_tree`: if `unavailable` is nonempty, export again before relying on those checks. Exit 1 emits no JSON and only a generic diagnostic to stderr; re-run without `--json` for local troubleshooting.
 
 Add `--require-current` to the check when a script must refuse old snapshots. A complete snapshot with no detected drift exits **0**. A snapshot missing a required fingerprint exits **1** if no drift is detected. Known drift still exits **3**, with any unavailable checks listed in JSON. This combination never prints the handoff or launches a client.
 
