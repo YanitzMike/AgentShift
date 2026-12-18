@@ -54,6 +54,10 @@ Add `--require-current` to the check when a script must refuse old snapshots. A 
 
 New exports also fingerprint the checked-out commits of direct Git submodules, even if the parent repository already marked them modified. The direct-submodule edit check uses Git status, file metadata and staged object IDs, not a full hash of every file. It does not fingerprint nested submodule contents or track submodule paths that are not valid UTF-8. Re-export older snapshots to enable the additional check.
 
+### Use linked Git worktrees
+
+Export and import from the same worktree (a subdirectory is fine). AgentShift stores snapshots per checkout path: a linked worktree does not inherit the main checkout’s handoff, even at the same commit. Edits and `agentshift clear` in one worktree leave the other worktree’s snapshot alone. After moving a worktree to a new path, export again from its new location.
+
 ### Stop before previewing an outdated handoff
 
 `agentshift import --require-current` prints the handoff only if Git drift is not detected and the snapshot supports the current checks. It exits **3** without showing the handoff if Git changed, or **1** when the snapshot is missing, unreadable, or too old to check fully. It can be used with `--to`; interactive confirmation is still required before handing off, and Git is checked again after confirmation. This uses the same drift detection limits as `--check`.

@@ -210,7 +210,7 @@ async function main() {
     } finally {fs.rmSync(tmp,{force:true})}
     return console.log('Saved locally · '+turns.length+' messages · '+data.git.count+' changed paths. Review with agentshift import')
   }
-  if(!fs.existsSync(file)) throw Error('No snapshot for this checkout. Run agentshift export first.')
+  if(!fs.existsSync(file)) throw Error('No snapshot for this checkout. Run agentshift export here; linked worktrees have separate snapshots.')
   const st=fs.lstatSync(file)
   if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)||st.size>512*1024)
     throw Error('Unsafe snapshot. Expected a private regular file under 512 KiB.')

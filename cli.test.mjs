@@ -12,11 +12,13 @@ function setup(t) {
  const cwd=home+'/repo'
  fs.mkdirSync(cwd)
  const env={HOME:home,PATH:process.env.PATH}
- function run(...args){
-   const r=spawnSync(args[0],args.slice(1),{cwd,env,encoding:'utf8'})
+ function runFrom(dir,...args){
+   const r=spawnSync(args[0],args.slice(1),{cwd:dir,env,encoding:'utf8'})
    return {out:r.stdout+r.stderr,status:r.status}
  }
- const call=(...args)=>run(process.execPath,cli,...args)
+ const run=(...args)=>runFrom(cwd,...args)
+ const callFrom=(dir,...args)=>runFrom(dir,process.execPath,cli,...args)
+ const call=(...args)=>callFrom(cwd,...args)
  run('git','init','-b','main')
  function log(name,rows){
    const f=home+'/'+name+'.jsonl'
@@ -24,7 +26,7 @@ function setup(t) {
    fs.writeFileSync(f,rows.map(r=>JSON.stringify(r)).join('\n')+'\n{')
    return f
  }
- return {home,cwd,call,run,log}
+ return {home,cwd,call,callFrom,run,log}
 }
 test('Codex discovery, partial JSONL, redaction and exclusion of tool output',t=>{
  const {cwd,log,call}=setup(t)
@@ -475,4 +477,36 @@ test('branch identity detects branch switches without exposing redacted names or
  fs.writeFileSync(f,JSON.stringify(old))
  assert.equal(check().status,1)
  assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['branch'])
+})
+
+
+test('linked worktrees keep snapshots and drift private to each checkout',t=>{
+ const {home,cwd,call,callFrom,run}=setup(t)
+ const file='fixture.txt'
+ const linked=path.join(home,'linked worktree with spaces')
+ fs.writeFileSync(path.join(cwd,file),'base')
+ assert.equal(run('git','add',file).status,0)
+ assert.equal(run('git','-c','user.email=fixture@example.com','-c','user.name=Fixture','commit','-m','base').status,0)
+ assert.equal(run('git','worktree','add','-b','linked-fixture',linked,'HEAD').status,0)
+ const strict=['import','--check','--json','--require-current']
+ const other=(...args)=>callFrom(linked,...args)
+ assert.equal(call('export','--task','primary fixture handoff').status,0)
+ assert.equal(other(...strict).status,1)
+ const missing=other('import')
+ assert.equal(missing.status,1)
+ assert.match(missing.out,/No snapshot for this checkout/)
+ assert.doesNotMatch(missing.out,/primary fixture handoff/)
+ assert.equal(other('export','--task','linked fixture handoff').status,0)
+ assert.match(other('import').out,/linked fixture handoff/)
+ assert.doesNotMatch(other('import').out,/primary fixture handoff/)
+ fs.appendFileSync(path.join(linked,file),'\nchanged')
+ assert.equal(call(...strict).status,0)
+ const changed=other(...strict)
+ assert.equal(changed.status,3)
+ assert.deepEqual(JSON.parse(changed.out),{version:1,status:'drift',changes:['working_tree'],unavailable:[]})
+ assert.doesNotMatch(changed.out,/fixture\.txt|fixture handoff|linked worktree/)
+ assert.equal(other('clear').status,0)
+ assert.equal(other(...strict).status,1)
+ assert.equal(call(...strict).status,0)
+ assert.match(call('import').out,/primary fixture handoff/)
 })
