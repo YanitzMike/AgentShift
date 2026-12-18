@@ -2,7 +2,7 @@
 <h1 align="center">AgentShift</h1>
 <p align="center"><strong>Switch agents. Keep context.</strong><br>Move a task between Claude Code and Codex in one Git checkout.</p>
 <p align="center"><a href="https://yanitzmike.github.io/AgentShift/#demo">Interactive demo</a> · <a href="#quick-start">Quick start</a> · <a href="START-RU.md">Русский</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
-<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.1 beta · MIT · Zero runtime dependencies</p>
+<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.2 beta · MIT · Zero runtime dependencies</p>
 
 ## Quick start
 

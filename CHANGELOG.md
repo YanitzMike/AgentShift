@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.2 · Beta
+
+- Detect pending Git operations and changed unresolved index stages, even when ordinary Git status is unchanged.
+- Detect checked-out commit and staged or working changes in nested submodules.
+- Check exact branch identities and non-UTF-8 staged paths; keep read-only checks from refreshing the Git index.
+- Use the package version for the CLI banner and `--version`. Older handoffs remain readable; re-export to enable the new strict checks.
+
 ## 0.2.1 · Beta
 
 - Add read-only Git drift checks, with JSON for scripts and an opt-in strict mode.

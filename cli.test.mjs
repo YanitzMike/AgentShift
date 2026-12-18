@@ -116,7 +116,7 @@ test('no Git repo or invalid options fail closed',t=>{
  assert.equal(call('export','--from','unknown').status,1)
  assert.equal(call('export','--session','x').status,1)
  assert.equal(call('import','--to','echo').status,1)
- assert.equal(run(process.execPath,cli,'--version').out.trim(),'0.2.1')
+ assert.equal(run(process.execPath,cli,'--version').status,0)
 })
 
 test('check reports Git drift without printing handoff or launching an agent',t=>{
@@ -683,4 +683,11 @@ test('a pending merge changes the handoff even when HEAD and the working tree st
  fs.writeFileSync(file,JSON.stringify(legacy))
  assert.equal(check().status,1)
  assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['git_operation'])
+})
+
+test('the CLI version and help banner match the shipped package',t=>{
+ const {call}=setup(t)
+ const {version}=JSON.parse(fs.readFileSync(new URL('./package.json',import.meta.url),'utf8'))
+ assert.equal(call('--version').out.trim(),version)
+ assert.ok(call('--help').out.startsWith('AgentShift '+version+' ·'))
 })
