@@ -18,7 +18,5 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
-      - run: |
-          npm pack
-          npm install --offline --prefix "$RUNNER_TEMP/shift" -g ./*.tgz
-          "$RUNNER_TEMP/shift/bin/agentshift" --version
+      - name: Verify the shipped package offline
+        run: npm run test:package

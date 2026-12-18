@@ -1,5 +1,11 @@
 # Changes
 
+## 0.2.1 · Beta
+
+- Add read-only Git drift checks, with JSON for scripts and an opt-in strict mode.
+- Detect staged changes, direct submodule commit changes and newly dirty submodules, even if ordinary Git status hides them.
+- Verify the shipped npm package offline. Test non-UTF-8 filenames where the filesystem supports them.
+
 ## 0.2.0 · Beta
 
 - Reject private snapshots with unsafe permissions, malformed records or symbolic links.

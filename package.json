@@ -1,6 +1,6 @@
 {
   "name": "@yanitzmike/agentshift",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Reviewable local handoffs between Codex and Claude Code",
   "type": "module",
   "bin": {
@@ -10,14 +10,17 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "demo:check": "node examples/check-handoff.mjs",
+    "test:package": "sh scripts/check-package.sh"
   },
   "files": [
     "cli.mjs",
     "sessions.mjs",
     "README.md",
     "LICENSE",
-    "START-RU.md"
+    "START-RU.md",
+    "examples/check-handoff.mjs"
   ],
   "license": "MIT",
   "private": true,
