@@ -115,6 +115,18 @@ function branchIdentity(root) {
   return {branch:clean(ref.toString('utf8').replace(/^refs\/heads\//,'')),branchStamp:hash(ref)}
 }
 
+// Read only marker presence in this worktree, not operation messages or commits.
+function operationStamp(root) {
+  const gitDir=git('-C',root,'rev-parse','--absolute-git-dir')
+  const markers=['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply',
+    'BISECT_START','sequencer']
+  const present=markers.filter(marker=>{
+    try {fs.lstatSync(path.join(gitDir,marker));return true}
+    catch(e) {if(e.code==='ENOENT') return false;throw e}
+  })
+  return hash(JSON.stringify(present))
+}
+
 function snapshot(root) {
   // Do not hide new submodule work because of a local or repository ignore setting.
   const status=statusRecords(gitBytes('-C',root,'status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignore-submodules=none'))
@@ -128,7 +140,7 @@ function snapshot(root) {
   const files=fileStamps(root,status)
   let head='unborn'
   try {head=git('rev-parse','--verify','HEAD')} catch {}
-  return {head,...branchIdentity(root),stamp:hash(JSON.stringify(files)),indexStamp,indexBytesStamp,conflictStamp,...submoduleStamps(root),count:status.length,
+  return {head,...branchIdentity(root),stamp:hash(JSON.stringify(files)),indexStamp,indexBytesStamp,conflictStamp,operationStamp:operationStamp(root),...submoduleStamps(root),count:status.length,
     paths:status.slice(0,40).map(s=>s.toString('ascii',0,3)+clean(s.subarray(3).toString('utf8')).slice(0,200))}
 }
 
@@ -136,6 +148,7 @@ function changesSince(old,now) {
   const drift=[]
   if(old.branchStamp===undefined?old.branch!==now.branch:old.branchStamp!==now.branchStamp) drift.push('branch')
   if(old.head!==now.head) drift.push('commit')
+  if(old.operationStamp!==undefined&&old.operationStamp!==now.operationStamp) drift.push('Git operation')
   const stagedChanged=old.indexBytesStamp!==undefined?old.indexBytesStamp!==now.indexBytesStamp:old.indexStamp!==undefined&&old.indexStamp!==now.indexStamp
   if(stagedChanged||(old.conflictStamp!==undefined&&old.conflictStamp!==now.conflictStamp)) drift.push('staged changes')
   if(old.stamp!==now.stamp||(old.submoduleWorkStamp!==undefined&&old.submoduleWorkStamp!==now.submoduleWorkStamp)) drift.push('working tree')
@@ -156,6 +169,7 @@ function render(data,now,drift) {
     ...(old.branchStamp===undefined?['This snapshot predates exact branch detection. Export again to enable it.']:[]),
     ...(old.indexBytesStamp===undefined?['This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.']:[]),
     ...(old.nestedSubmoduleStamp===undefined?['This snapshot predates nested submodule detection. Export again to enable it.']:[]),
+    ...(old.operationStamp===undefined?['This snapshot predates Git operation detection. Export again to enable it.']:[]),
     ...(old.conflictStamp===undefined?['This snapshot predates unresolved index stage detection. Export again to enable it.']:[]),
     '',...Object.entries(data.notes).map(([k,v])=>'## '+k+'\n'+v+'\n'),
     '## Changed paths at export ('+old.count+')',...old.paths,
@@ -171,9 +185,10 @@ function printGitCheck(snapshot,drift,json) {
   if(snapshot.branchStamp===undefined) unavailable.push('branch')
   if(snapshot.nestedSubmoduleStamp===undefined) unavailable.push('nested submodules')
   if(snapshot.conflictStamp===undefined) unavailable.push('conflict stages')
+  if(snapshot.operationStamp===undefined) unavailable.push('Git operation')
   if(json) {
     const codes={'branch':'branch','commit':'commit','staged changes':'staged_changes',
-      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules','conflict stages':'conflict_stages'}
+      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules','conflict stages':'conflict_stages','Git operation':'git_operation'}
     console.log(JSON.stringify({version:1,status:drift.length?'drift':'no_drift_detected',
       changes:drift.map(x=>codes[x]),unavailable:unavailable.map(x=>codes[x])}))
   } else {
@@ -182,6 +197,7 @@ function printGitCheck(snapshot,drift,json) {
     if(unavailable.includes('staged changes')) console.log('This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.')
     if(unavailable.includes('submodule working tree')) console.log('This snapshot predates direct submodule edit detection. Export again to enable it.')
     if(unavailable.includes('nested submodules')) console.log('This snapshot predates nested submodule detection. Export again to enable it.')
+    if(unavailable.includes('Git operation')) console.log('This snapshot predates Git operation detection. Export again to enable it.')
     if(unavailable.includes('conflict stages')) console.log('This snapshot predates unresolved index stage detection. Export again to enable it.')
     if(unavailable.includes('submodule commits')) console.log('This snapshot predates submodule commit detection. Export again to enable it.')
   }
@@ -247,7 +263,7 @@ async function main() {
       !Array.isArray(g.paths)||g.paths.length>40||!g.paths.every(p=>typeof p==='string')||
       !Number.isInteger(g.count)||typeof g.head!=='string'||typeof g.branch!=='string'||
       !/^[a-f0-9]{64}$/.test(g.stamp)||(g.indexStamp!==undefined&&
-        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||(g.nestedSubmoduleStamp!==undefined&&(typeof g.nestedSubmoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.nestedSubmoduleStamp)))||(g.conflictStamp!==undefined&&(typeof g.conflictStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.conflictStamp)))||typeof data.date!=='string'||
+        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||(g.nestedSubmoduleStamp!==undefined&&(typeof g.nestedSubmoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.nestedSubmoduleStamp)))||(g.conflictStamp!==undefined&&(typeof g.conflictStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.conflictStamp)))||(g.operationStamp!==undefined&&(typeof g.operationStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.operationStamp)))||typeof data.date!=='string'||
       !Object.entries(data.notes).every(([k,v])=>['task','next','error','decision'].includes(k)&&typeof v==='string'))
       throw Error()
   } catch {throw Error('Invalid snapshot. Export again to replace it.')}
@@ -261,7 +277,7 @@ async function main() {
       process.exitCode=3
       return
     }
-    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined||data.git.conflictStamp===undefined)
+    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined||data.git.conflictStamp===undefined||data.git.operationStamp===undefined)
       throw Error('Snapshot lacks current Git checks. Export again before importing.')
   }
   if(v.check) return printGitCheck(data.git,drift,v.json)

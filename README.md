@@ -54,6 +54,8 @@ Add `--require-current` to the check when a script must refuse old snapshots. A 
 
 New exports also fingerprint the checked-out commits of direct Git submodules, even if the parent repository already marked them modified. The direct-submodule edit check uses Git status, file metadata and staged object IDs, not a full hash of every file. Nested checked-out submodules also report changes to their commits, dirty files, and staged objects (code `nested_submodules`). The check does not initialize missing submodules or inspect submodule paths that are not valid UTF-8. It stops with an error over 512 gitlinks or beyond 32 levels of nesting. Re-export older snapshots before relying on strict mode.
 
+The check also detects when a merge, rebase, cherry-pick, revert or bisect begins or ends in the current worktree (`git_operation`), even if Git status and HEAD are unchanged. It checks only the presence of Git operation markers, not the progress or contents of an operation that is still in progress. For older snapshots, re-export to enable this check.
+
 ### Use linked Git worktrees
 
 Export and import from the same worktree (a subdirectory is fine). AgentShift stores snapshots per checkout path: a linked worktree does not inherit the main checkout’s handoff, even at the same commit. Edits and `agentshift clear` in one worktree leave the other worktree’s snapshot alone. After moving a worktree to a new path, export again from its new location.
