@@ -39,45 +39,54 @@ function statusRecords(bytes) {
   if(start!==bytes.length) throw Error('Incomplete Git status record.')
   return records
 }
-// Superproject status collapses any number of checked-out submodule commits
-// to the same "modified" marker. Fingerprint direct gitlinks separately.
+// Parent status can collapse several edits into the same "modified" marker.
 function submoduleStamps(root) {
-  const entries=gitBytes('-C',root,'ls-files','--stage','-z')
-  const seen=new Set(), heads=[], work=[]
-  const realRoot=fs.realpathSync(root)
-  let start=0
-  for(let end=entries.indexOf(0);end!==-1;end=entries.indexOf(0,start)) {
-    const record=entries.subarray(start,end)
-    start=end+1
-    if(record.toString('ascii',0,7)!=='160000 ') continue
-    const raw=record.subarray(record.indexOf(9)+1)
-    const key=raw.toString('base64')
-    if(seen.has(key)) continue
-    seen.add(key)
-    const name=raw.toString('utf8')
-    if(!raw.equals(Buffer.from(name))) {
-      heads.push([key,'unsupported path encoding'])
-      continue
-    }
-    const target=path.resolve(realRoot,name)
-    const boundary=realRoot.endsWith(path.sep)?realRoot:realRoot+path.sep
-    let head='not checked out'
-    if(target.startsWith(boundary)&&fs.existsSync(path.join(target,'.git'))) {
-      const actual=fs.realpathSync(target)
-      if(actual!==target) throw Error('Cannot check a Git submodule through a symlink.')
-      try {
-        const top=git('-C',target,'rev-parse','--show-toplevel')
-        if(top===target) {
-          head=git('-C',target,'rev-parse','--verify','HEAD')
-          const records=statusRecords(gitBytes('-C',target,'status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignore-submodules=all'))
-          const staged=gitBytes('-C',target,'diff','--cached','--raw','--no-abbrev','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=all','-z','--')
-          work.push([key,hash(JSON.stringify(fileStamps(target,records))),hash(staged)])
+  const heads=[],work=[],nested=[],nestedIndex=[];
+  let visited=0;
+  function visit(realRoot,parents){
+    if(parents.length>32) throw Error('Git submodule nesting exceeds the check limit.')
+    const entries=gitBytes('-C',realRoot,'ls-files','--stage','-z')
+    const seen=new Set()
+    let start=0
+    for(let end=entries.indexOf(0);end!==-1;end=entries.indexOf(0,start)) {
+      const record=entries.subarray(start,end)
+      start=end+1
+      if(record.toString('ascii',0,7)!=='160000 ') continue
+      if(parents.length) nestedIndex.push([parents,record.toString('base64')])
+      const raw=record.subarray(record.indexOf(9)+1)
+      const key=raw.toString('base64')
+      if(seen.has(key)) continue
+      seen.add(key)
+      if(++visited>512) throw Error('Git submodule count exceeds the check limit.')
+      const name=raw.toString('utf8')
+      let head='not checked out', local=null
+      if(!raw.equals(Buffer.from(name))) head='unsupported path encoding'
+      else {
+        const target=path.resolve(realRoot,name)
+        const boundary=realRoot.endsWith(path.sep)?realRoot:realRoot+path.sep
+        if(target.startsWith(boundary)&&fs.existsSync(path.join(target,'.git'))) {
+          const actual=fs.realpathSync(target)
+          if(actual!==target) throw Error('Cannot check a Git submodule through a symlink.')
+          if(git('-C',target,'rev-parse','--show-toplevel')===target) {
+            head=git('-C',target,'rev-parse','--verify','HEAD')
+            const records=statusRecords(gitBytes('-C',target,'status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignore-submodules=all'))
+            const staged=gitBytes('-C',target,'diff','--cached','--raw','--no-abbrev','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=all','-z','--')
+            local=[hash(JSON.stringify(fileStamps(target,records))),hash(staged)]
+            visit(target,[...parents,key])
+          }
         }
-      } catch {throw Error('Could not check a direct submodule.')}
+      }
+      if(parents.length) nested.push([[...parents,key],head,local])
+      else {
+        heads.push([key,head])
+        if(local) work.push([key,...local])
+      }
     }
-    heads.push([key,head])
+    if(start!==entries.length) throw Error('Incomplete Git index record.')
   }
-  return {submoduleStamp:hash(JSON.stringify(heads)),submoduleWorkStamp:hash(JSON.stringify(work))}
+  try {visit(fs.realpathSync(root),[])} catch {throw Error('Could not check Git submodules (invalid checkout or traversal limit).')}
+  return {submoduleStamp:hash(JSON.stringify(heads)),submoduleWorkStamp:hash(JSON.stringify(work)),
+    nestedSubmoduleStamp:hash(JSON.stringify([nested,nestedIndex]))}
 }
 
 function fileStamps(root,status) {
@@ -127,6 +136,7 @@ function changesSince(old,now) {
   if(old.indexBytesStamp!==undefined?old.indexBytesStamp!==now.indexBytesStamp:old.indexStamp!==undefined&&old.indexStamp!==now.indexStamp) drift.push('staged changes')
   if(old.stamp!==now.stamp||(old.submoduleWorkStamp!==undefined&&old.submoduleWorkStamp!==now.submoduleWorkStamp)) drift.push('working tree')
   if(old.submoduleStamp!==undefined&&old.submoduleStamp!==now.submoduleStamp) drift.push('submodule commits')
+  if(old.nestedSubmoduleStamp!==undefined&&old.nestedSubmoduleStamp!==now.nestedSubmoduleStamp) drift.push('nested submodules')
   return drift
 }
 
@@ -141,6 +151,7 @@ function render(data,now,drift) {
     ...(old.submoduleWorkStamp===undefined?['This snapshot predates direct submodule edit detection. Export again to enable it.']:[]),
     ...(old.branchStamp===undefined?['This snapshot predates exact branch detection. Export again to enable it.']:[]),
     ...(old.indexBytesStamp===undefined?['This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.']:[]),
+    ...(old.nestedSubmoduleStamp===undefined?['This snapshot predates nested submodule detection. Export again to enable it.']:[]),
     '',...Object.entries(data.notes).map(([k,v])=>'## '+k+'\n'+v+'\n'),
     '## Changed paths at export ('+old.count+')',...old.paths,
     old.count>40?'… '+(old.count-40)+' more':'',
@@ -153,9 +164,10 @@ function printGitCheck(snapshot,drift,json) {
   if(snapshot.submoduleStamp===undefined) unavailable.push('submodule commits')
   if(snapshot.submoduleWorkStamp===undefined) unavailable.push('submodule working tree')
   if(snapshot.branchStamp===undefined) unavailable.push('branch')
+  if(snapshot.nestedSubmoduleStamp===undefined) unavailable.push('nested submodules')
   if(json) {
     const codes={'branch':'branch','commit':'commit','staged changes':'staged_changes',
-      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree'}
+      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules'}
     console.log(JSON.stringify({version:1,status:drift.length?'drift':'no_drift_detected',
       changes:drift.map(x=>codes[x]),unavailable:unavailable.map(x=>codes[x])}))
   } else {
@@ -163,6 +175,7 @@ function printGitCheck(snapshot,drift,json) {
     if(unavailable.includes('branch')) console.log('This snapshot predates exact branch detection. Export again to enable it.')
     if(unavailable.includes('staged changes')) console.log('This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.')
     if(unavailable.includes('submodule working tree')) console.log('This snapshot predates direct submodule edit detection. Export again to enable it.')
+    if(unavailable.includes('nested submodules')) console.log('This snapshot predates nested submodule detection. Export again to enable it.')
     if(unavailable.includes('submodule commits')) console.log('This snapshot predates submodule commit detection. Export again to enable it.')
   }
   if(drift.length) process.exitCode=3
@@ -227,7 +240,7 @@ async function main() {
       !Array.isArray(g.paths)||g.paths.length>40||!g.paths.every(p=>typeof p==='string')||
       !Number.isInteger(g.count)||typeof g.head!=='string'||typeof g.branch!=='string'||
       !/^[a-f0-9]{64}$/.test(g.stamp)||(g.indexStamp!==undefined&&
-        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||typeof data.date!=='string'||
+        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||(g.nestedSubmoduleStamp!==undefined&&(typeof g.nestedSubmoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.nestedSubmoduleStamp)))||typeof data.date!=='string'||
       !Object.entries(data.notes).every(([k,v])=>['task','next','error','decision'].includes(k)&&typeof v==='string'))
       throw Error()
   } catch {throw Error('Invalid snapshot. Export again to replace it.')}
@@ -241,7 +254,7 @@ async function main() {
       process.exitCode=3
       return
     }
-    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined)
+    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined)
       throw Error('Snapshot lacks current Git checks. Export again before importing.')
   }
   if(v.check) return printGitCheck(data.git,drift,v.json)

@@ -554,3 +554,56 @@ test('staging the same blob under distinct non-UTF-8 names reports staged drift'
  assert.equal(check('--require-current').status,1)
  assert.deepEqual(JSON.parse(check().out).unavailable,['staged_changes'])
 })
+
+test('nested submodule edits are detected even when already dirty and hidden by parent Git',t=>{
+ const {cwd,home,call,run}=setup(t)
+ const child='child root',leaf=child+'/nested module';
+ fs.mkdirSync(path.join(cwd,leaf),{recursive:true})
+ const gitAt=(dir,...args)=>run('git','-C',dir,...args)
+ const commit=(dir,msg)=>assert.equal(gitAt(dir,'-c','user.email=fixture@example.org','-c','user.name=Fixture','commit','-m',msg).status,0)
+ for(const dir of [child,leaf]) assert.equal(gitAt(dir,'init','-b','main').status,0)
+ const file=path.join(cwd,leaf,'file.txt')
+ fs.writeFileSync(file,'base')
+ assert.equal(gitAt(leaf,'add','file.txt').status,0)
+ commit(leaf,'leaf')
+ fs.writeFileSync(path.join(cwd,child,'.gitmodules'),'[submodule "fixture"]\n\tpath = nested module\n\turl = ./fixture-only\n\tignore = all\n')
+ assert.equal(gitAt(child,'add','--','.gitmodules','nested module').status,0)
+ commit(child,'child')
+ assert.equal(gitAt('.','add','--',child).status,0)
+ commit('.','root')
+ fs.appendFileSync(file,' already dirty')
+ const check=()=>call('import','--check','--json','--require-current')
+ const save=()=>assert.equal(call('export','--task','private fixture').status,0)
+ const expectNested=({allowParentStatus=false}={})=>{
+   const r=check()
+   assert.equal(r.status,3)
+   const result=JSON.parse(r.out)
+   if(allowParentStatus) result.changes=result.changes.filter(code=>code!=='working_tree')
+   assert.deepEqual(result,{version:1,status:'drift',changes:['nested_submodules'],unavailable:[]})
+ }
+ save()
+ assert.equal(check().status,0)
+ const before=gitAt('.','status','--porcelain','--ignore-submodules=none').out
+ fs.appendFileSync(file,' changed')
+ assert.equal(gitAt('.','status','--porcelain','--ignore-submodules=none').out,before)
+ expectNested()
+
+ assert.equal(gitAt(leaf,'add','file.txt').status,0)
+ save()
+ commit(leaf,'new revision')
+ expectNested()
+
+ save()
+ const newHead=gitAt(leaf,'rev-parse','HEAD').out.trim()
+ assert.match(newHead,/^[a-f0-9]{40}$/)
+ assert.equal(gitAt(child,'update-index','--cacheinfo','160000,'+newHead+',nested module').status,0)
+ expectNested({allowParentStatus:true})
+
+ save()
+ const p=path.join(home,'.agentshift',fs.readdirSync(path.join(home,'.agentshift'))[0])
+ const old=JSON.parse(fs.readFileSync(p,'utf8'))
+ delete old.git.nestedSubmoduleStamp
+ fs.writeFileSync(p,JSON.stringify(old))
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['nested_submodules'])
+ assert.equal(check().status,1)
+})
