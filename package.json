@@ -10,14 +10,17 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "demo:check": "node examples/check-handoff.mjs",
+    "test:package": "sh scripts/check-package.sh"
   },
   "files": [
     "cli.mjs",
     "sessions.mjs",
     "README.md",
     "LICENSE",
-    "START-RU.md"
+    "START-RU.md",
+    "examples/check-handoff.mjs"
   ],
   "license": "MIT",
   "private": true,

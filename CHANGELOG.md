@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- Detect newly dirty submodules even when the parent repository hides submodule changes in ordinary Git status.
+- Combine `import --check` with `--require-current` to fail closed on older Git snapshots without previewing the handoff.
+
 ## 0.2.0 · Beta
 
 - Reject private snapshots with unsafe permissions, malformed records or symbolic links.

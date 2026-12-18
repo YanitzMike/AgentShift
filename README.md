@@ -36,6 +36,34 @@ agentshift clear
 
 Look for **Changed since export: working tree**. AgentShift compares HEAD, branch and status plus file metadata for dirty paths. It does not hash file contents. Timestamps can cause false alarms. Ignored changes or edits with identical metadata may be missed. No patch or source files are copied.
 
+## Check a handoff without showing its text
+
+Run `agentshift import --check` before resuming a task. It reports only the kind of Git drift and never prints notes, transcripts, file names or branch names. Exit codes: **0** no drift detected, **3** drift detected, **1** no usable snapshot or another error. It cannot be combined with `--to` and never starts an agent. It has the same Git drift detection limits as plain import. Git queries disable optional index refresh writes. New exports also fingerprint the staged Git diff (object IDs and metadata, no file contents copied). A snapshot exported before this feature remains readable and reports that staged-change detection is unavailable until re-export.
+
+The check includes newly dirty submodules even when local Git status hides them. It does not fingerprint every file inside an already-dirty submodule. If an older export hid a dirty submodule, review it and export again before relying on the check.
+
+For scripts, run `agentshift import --check --json`. On exit 0 or 3 it emits one JSON object on stdout, for example:
+
+```json
+{"version":1,"status":"drift","changes":["working_tree"],"unavailable":["submodule_commits"]}
+```
+
+`status` is `no_drift_detected` or `drift`. Known change codes are `branch`, `commit`, `staged_changes`, `working_tree` and `submodule_commits`. An older snapshot can omit fingerprints: if `unavailable` is nonempty, export again before relying on those checks. Exit 1 emits no JSON and only a generic diagnostic to stderr; re-run without `--json` for local troubleshooting.
+
+Add `--require-current` to the check when a script must refuse old snapshots. A complete snapshot with no detected drift exits **0**. A snapshot missing a required fingerprint exits **1** if no drift is detected. Known drift still exits **3**, with any unavailable checks listed in JSON. This combination never prints the handoff or launches a client.
+
+New exports also fingerprint the checked-out commits of direct Git submodules, even if the parent repository already marked them modified. This does not hash edits inside submodules, recursively inspect their submodules or track submodule paths that are not valid UTF-8. Re-export older snapshots to enable the additional check.
+
+### Stop before previewing an outdated handoff
+
+`agentshift import --require-current` prints the handoff only if Git drift is not detected and the snapshot supports the current checks. It exits **3** without showing the handoff if Git changed, or **1** when the snapshot is missing, unreadable, or too old to check fully. It can be used with `--to`; interactive confirmation is still required before handing off, and Git is checked again after confirmation. This uses the same drift detection limits as `--check`.
+
+### Try the check outcomes locally
+
+From a source checkout, run `npm run demo:check`. The demo creates a temporary Git repository and a separate temporary home, then checks missing snapshots, current snapshots, legacy snapshots in strict mode and an untracked file added after export. It verifies the actual exit codes and JSON. It cleans up after itself, reads no session history and starts no agents.
+
+If you installed from a local package, the same demo is included at `examples/check-handoff.mjs` inside the package. If a check exits with 3 in your real project, review the Git changes before continuing.
+
 ## Scope and privacy
 
 - Each export replaces one local JSON snapshot per absolute checkout path under ~/.agentshift (file mode 0600). Clear removes that snapshot only.
