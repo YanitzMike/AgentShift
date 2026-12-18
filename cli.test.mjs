@@ -114,7 +114,7 @@ test('no Git repo or invalid options fail closed',t=>{
  assert.equal(call('export','--from','unknown').status,1)
  assert.equal(call('export','--session','x').status,1)
  assert.equal(call('import','--to','echo').status,1)
- assert.equal(run(process.execPath,cli,'--version').out.trim(),'0.2.0')
+ assert.equal(run(process.execPath,cli,'--version').out.trim(),'0.2.1')
 })
 
 test('check reports Git drift without printing handoff or launching an agent',t=>{
@@ -199,8 +199,14 @@ test('non-UTF-8 filenames remain distinct and detect edits without printing path
  const {cwd,call}=setup(t)
  const name=Buffer.concat([Buffer.from(cwd+'/private-file-'),Buffer.from([0xff])])
  const other=Buffer.concat([Buffer.from(cwd+'/private-file-'),Buffer.from([0xfe])])
- fs.writeFileSync(name,'first')
- fs.writeFileSync(other,'other')
+ try {
+   fs.writeFileSync(name,'first')
+   fs.writeFileSync(other,'other')
+ } catch(error) {
+   if(error.code !== 'EILSEQ') throw error
+   t.skip('This filesystem rejects non-UTF-8 filenames')
+   return
+ }
  assert.equal(call('export','--task','private local note').status,0)
  assert.equal(call('import','--check').status,0)
  fs.appendFileSync(name,' second')

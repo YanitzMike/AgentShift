@@ -9,7 +9,7 @@ import {createInterface} from 'node:readline/promises'
 import {randomUUID} from 'node:crypto'
 import {clean,recent} from './sessions.mjs'
 
-const help=`AgentShift 0.2.0 · Local handoffs for Git projects
+const help=`AgentShift 0.2.1 · Local handoffs for Git projects
 
   agentshift export --from codex|claude [--session FILE] [--task TEXT]
   agentshift export --task TEXT [--decision TEXT] [--error TEXT] [--next TEXT]
@@ -145,7 +145,7 @@ let quietCheckErrors=false
 async function main() {
   const [cmd,...args]=process.argv.slice(2)
   if(!cmd||['help','--help','-h'].includes(cmd)) return console.log(help)
-  if(cmd==='--version') return console.log('0.2.0')
+  if(cmd==='--version') return console.log('0.2.1')
   if(!['export','import','clear'].includes(cmd)) throw Error(help)
   const keys=cmd==='export'?['from','session','task','decision','error','next']:cmd==='import'?['to']:[]
   const options=Object.fromEntries(keys.map(k=>[k,{type:'string'}]))

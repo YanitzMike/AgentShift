@@ -1,9 +1,10 @@
 # Changes
 
-## Unreleased
+## 0.2.1 · Beta
 
-- Detect newly dirty submodules even when the parent repository hides submodule changes in ordinary Git status.
-- Combine `import --check` with `--require-current` to fail closed on older Git snapshots without previewing the handoff.
+- Add read-only Git drift checks, with JSON for scripts and an opt-in strict mode.
+- Detect staged changes, direct submodule commit changes and newly dirty submodules, even if ordinary Git status hides them.
+- Verify the shipped npm package offline. Test non-UTF-8 filenames where the filesystem supports them.
 
 ## 0.2.0 · Beta
 
