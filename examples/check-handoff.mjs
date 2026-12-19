@@ -58,6 +58,12 @@ try {
   delete legacy.git.submoduleStamp;
   writeFileSync(snapshotFile, JSON.stringify(legacy));
   check('Strict check with older snapshot', 1, null, {strict: true});
+  const human = run(process.execPath, [cli, 'import', '--check', '--require-current'], 1);
+  assert.equal(human.stdout, '');
+  assert.match(human.stderr, /Snapshot lacks current Git checks: submodule commits[.]/);
+  assert.match(human.stderr, /Run agentshift export again in this checkout/);
+  assert.doesNotMatch(human.stderr, /Review sample catalog|Check SKU grouping/);
+  console.log('Strict text check with older snapshot (exit 1): names the missing check without showing the handoff');
   writeFileSync(snapshotFile, original);
   writeFileSync(join(repo, 'products.txt'), 'A1\n');
   check('New file after export', 3, {
