@@ -9,10 +9,36 @@
 Install with Node.js 22+, npm and Git on macOS or Linux.
 
 ```sh
-npm install -g github:YanitzMike/AgentShift
+npm install -g github:YanitzMike/AgentShift#main
+agentshift --version
 ```
 
-In your project, save recent context, review changes and open a new Codex session.
+This installs the version on GitHub's `main` branch, not from the npm registry. Re-run the install command to update.
+
+### Try without a subscription
+
+Start with a local handoff in a temporary repository. It doesn't read agent conversations or launch a client.
+
+```sh
+(
+  set -e
+  demo_dir=$(mktemp -d)
+  trap 'rm -rf -- "$demo_dir"' EXIT
+  cd "$demo_dir"
+  git init -q
+  agentshift export --task "Fix duplicate products" --next "Add a regression test"
+  agentshift import
+  echo "A1" > products.txt
+  agentshift import
+  agentshift clear
+)
+```
+
+The second import adds **Changed since export: working tree**. AgentShift compares HEAD, branch and status plus file metadata for dirty paths. It does not hash file contents. Timestamps can cause false alarms. Ignored changes or edits with identical metadata may be missed. No patch or source files are copied.
+
+### Hand off a real task
+
+From your project's Git checkout, export recent Claude Code context and preview it before launching Codex.
 
 ```sh
 agentshift export --from claude --next "Reproduce the failing search test"
@@ -20,21 +46,9 @@ agentshift import
 agentshift import --to codex
 ```
 
-For the reverse direction use `agentshift export --from codex` and `agentshift import --to claude`. Requires the target CLI on PATH and signed in. Answer y to start a fresh interactive session with the displayed prompt. Plain import just prints Markdown. No native history is modified.
+For the reverse direction, use `agentshift export --from codex` and `agentshift import --to claude`. The target CLI must be on PATH and signed in. Review the displayed prompt and answer `y` only when you're ready to open a fresh interactive session. Plain import just prints Markdown. No native history is modified.
 
 ![Messages and notes move through Git review to a new CLI session](docs/handoff.svg)
-
-## Try without a subscription
-
-```sh
-mkdir shift-demo && cd shift-demo && git init
-agentshift export --task "Fix duplicate products" --decision "Group by SKU" --error "Two rows for A1" --next "Add regression test"
-echo "A1" > products.txt
-agentshift import
-agentshift clear
-```
-
-Look for **Changed since export: working tree**. AgentShift compares HEAD, branch and status plus file metadata for dirty paths. It does not hash file contents. Timestamps can cause false alarms. Ignored changes or edits with identical metadata may be missed. No patch or source files are copied.
 
 ## Check a handoff without showing its text
 
