@@ -2,7 +2,7 @@
 <h1 align="center">AgentShift</h1>
 <p align="center"><strong>Switch agents. Keep context.</strong><br>Move a task between Claude Code and Codex in one Git checkout.</p>
 <p align="center"><a href="https://yanitzmike.github.io/AgentShift/#demo">Interactive demo</a> · <a href="#quick-start">Quick start</a> · <a href="START-RU.md">Русский</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
-<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.1 beta · MIT · Zero runtime dependencies</p>
+<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.2 beta · MIT · Zero runtime dependencies</p>
 
 ## Quick start
 
@@ -38,9 +38,9 @@ Look for **Changed since export: working tree**. AgentShift compares HEAD, branc
 
 ## Check a handoff without showing its text
 
-Run `agentshift import --check` before resuming a task. It reports only the kind of Git drift and never prints notes, transcripts, file names or branch names. Exit codes: **0** no drift detected, **3** drift detected, **1** no usable snapshot or another error. It cannot be combined with `--to` and never starts an agent. It has the same Git drift detection limits as plain import. Git queries disable optional index refresh writes. New exports also fingerprint the staged Git diff (object IDs and metadata, no file contents copied). A snapshot exported before this feature remains readable and reports that staged-change detection is unavailable until re-export.
+Run `agentshift import --check` before resuming a task. It reports only the kind of Git drift and never prints notes, transcripts, file names or branch names. Exit codes: **0** no drift detected, **3** drift detected, **1** no usable snapshot or another error. It cannot be combined with `--to` and never starts an agent. It has the same Git drift detection limits as plain import. Git queries disable optional index refresh writes. New exports hash the exact branch ref separately from the redacted display name, so adding a same-named tag does not trigger drift and switching branches at the same commit still does. New exports also fingerprint the staged Git diff (object IDs and metadata, no file contents copied). A snapshot exported before this feature remains readable and reports that staged-change detection is unavailable until re-export.
 
-The check includes newly dirty submodules even when local Git status hides them. It does not fingerprint every file inside an already-dirty submodule. If an older export hid a dirty submodule, review it and export again before relying on the check.
+The check includes newly dirty submodules even when local Git status hides them. It also detects edits and newly staged content in an already-dirty direct submodule. If an older export hid a dirty submodule, review it and export again before relying on the check.
 
 For scripts, run `agentshift import --check --json`. On exit 0 or 3 it emits one JSON object on stdout, for example:
 
@@ -48,11 +48,17 @@ For scripts, run `agentshift import --check --json`. On exit 0 or 3 it emits one
 {"version":1,"status":"drift","changes":["working_tree"],"unavailable":["submodule_commits"]}
 ```
 
-`status` is `no_drift_detected` or `drift`. Known change codes are `branch`, `commit`, `staged_changes`, `working_tree` and `submodule_commits`. An older snapshot can omit fingerprints: if `unavailable` is nonempty, export again before relying on those checks. Exit 1 emits no JSON and only a generic diagnostic to stderr; re-run without `--json` for local troubleshooting.
+`status` is `no_drift_detected` or `drift`. Known change codes are `branch`, `commit`, `staged_changes`, `working_tree`, `submodule_commits` and `nested_submodules`. New exports preserve the exact filename bytes in the staged-change check, including non-UTF-8 Git paths. In the current checkout, changes to unresolved index stages also report `staged_changes`, even if Git still shows the same conflict marker. Older exports can still report known changes but need a fresh export for complete strict checks. An older snapshot can omit fingerprints, including `staged_changes`, `conflict_stages` or `submodule_working_tree`: if `unavailable` is nonempty, export again before relying on those checks. Exit 1 emits no JSON and only a generic diagnostic to stderr; re-run without `--json` for local troubleshooting.
 
 Add `--require-current` to the check when a script must refuse old snapshots. A complete snapshot with no detected drift exits **0**. A snapshot missing a required fingerprint exits **1** if no drift is detected. Known drift still exits **3**, with any unavailable checks listed in JSON. This combination never prints the handoff or launches a client.
 
-New exports also fingerprint the checked-out commits of direct Git submodules, even if the parent repository already marked them modified. This does not hash edits inside submodules, recursively inspect their submodules or track submodule paths that are not valid UTF-8. Re-export older snapshots to enable the additional check.
+New exports also fingerprint the checked-out commits of direct Git submodules, even if the parent repository already marked them modified. The direct-submodule edit check uses Git status, file metadata and staged object IDs, not a full hash of every file. Nested checked-out submodules also report changes to their commits, dirty files, and staged objects (code `nested_submodules`). The check does not initialize missing submodules or inspect submodule paths that are not valid UTF-8. It stops with an error over 512 gitlinks or beyond 32 levels of nesting. Re-export older snapshots before relying on strict mode.
+
+The check also detects when a merge, rebase, cherry-pick, revert or bisect begins or ends in the current worktree (`git_operation`), even if Git status and HEAD are unchanged. It checks only the presence of Git operation markers, not the progress or contents of an operation that is still in progress. For older snapshots, re-export to enable this check.
+
+### Use linked Git worktrees
+
+Export and import from the same worktree (a subdirectory is fine). AgentShift stores snapshots per checkout path: a linked worktree does not inherit the main checkout’s handoff, even at the same commit. Edits and `agentshift clear` in one worktree leave the other worktree’s snapshot alone. After moving a worktree to a new path, export again from its new location.
 
 ### Stop before previewing an outdated handoff
 

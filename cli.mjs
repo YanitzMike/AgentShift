@@ -9,7 +9,8 @@ import {createInterface} from 'node:readline/promises'
 import {randomUUID} from 'node:crypto'
 import {clean,recent} from './sessions.mjs'
 
-const help=`AgentShift 0.2.1 · Local handoffs for Git projects
+const {version}=JSON.parse(fs.readFileSync(new URL('./package.json',import.meta.url),'utf8'))
+const help=`AgentShift ${version} · Local handoffs for Git projects
 
   agentshift export --from codex|claude [--session FILE] [--task TEXT]
   agentshift export --task TEXT [--decision TEXT] [--error TEXT] [--next TEXT]
@@ -39,47 +40,58 @@ function statusRecords(bytes) {
   if(start!==bytes.length) throw Error('Incomplete Git status record.')
   return records
 }
-// Superproject status collapses any number of checked-out submodule commits
-// to the same "modified" marker. Fingerprint direct gitlinks separately.
-function submoduleStamp(root) {
-  const entries=gitBytes('-C',root,'ls-files','--stage','-z')
-  const seen=new Set(), heads=[]
-  const realRoot=fs.realpathSync(root)
-  let start=0
-  for(let end=entries.indexOf(0);end!==-1;end=entries.indexOf(0,start)) {
-    const record=entries.subarray(start,end)
-    start=end+1
-    if(record.toString('ascii',0,7)!=='160000 ') continue
-    const raw=record.subarray(record.indexOf(9)+1)
-    const key=raw.toString('base64')
-    if(seen.has(key)) continue
-    seen.add(key)
-    const name=raw.toString('utf8')
-    if(!raw.equals(Buffer.from(name))) {
-      heads.push([key,'unsupported path encoding'])
-      continue
+// Parent status can collapse several edits into the same "modified" marker.
+function submoduleStamps(root) {
+  const heads=[],work=[],nested=[],nestedIndex=[];
+  let visited=0;
+  function visit(realRoot,parents){
+    if(parents.length>32) throw Error('Git submodule nesting exceeds the check limit.')
+    const entries=gitBytes('-C',realRoot,'ls-files','--stage','-z')
+    const seen=new Set()
+    let start=0
+    for(let end=entries.indexOf(0);end!==-1;end=entries.indexOf(0,start)) {
+      const record=entries.subarray(start,end)
+      start=end+1
+      if(record.toString('ascii',0,7)!=='160000 ') continue
+      if(parents.length) nestedIndex.push([parents,record.toString('base64')])
+      const raw=record.subarray(record.indexOf(9)+1)
+      const key=raw.toString('base64')
+      if(seen.has(key)) continue
+      seen.add(key)
+      if(++visited>512) throw Error('Git submodule count exceeds the check limit.')
+      const name=raw.toString('utf8')
+      let head='not checked out', local=null
+      if(!raw.equals(Buffer.from(name))) head='unsupported path encoding'
+      else {
+        const target=path.resolve(realRoot,name)
+        const boundary=realRoot.endsWith(path.sep)?realRoot:realRoot+path.sep
+        if(target.startsWith(boundary)&&fs.existsSync(path.join(target,'.git'))) {
+          const actual=fs.realpathSync(target)
+          if(actual!==target) throw Error('Cannot check a Git submodule through a symlink.')
+          if(git('-C',target,'rev-parse','--show-toplevel')===target) {
+            head=git('-C',target,'rev-parse','--verify','HEAD')
+            const records=statusRecords(gitBytes('-C',target,'status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignore-submodules=all'))
+            const staged=gitBytes('-C',target,'diff','--cached','--raw','--no-abbrev','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=all','-z','--')
+            local=[hash(JSON.stringify(fileStamps(target,records))),hash(staged)]
+            visit(target,[...parents,key])
+          }
+        }
+      }
+      if(parents.length) nested.push([[...parents,key],head,local])
+      else {
+        heads.push([key,head])
+        if(local) work.push([key,...local])
+      }
     }
-    const target=path.resolve(realRoot,name)
-    const boundary=realRoot.endsWith(path.sep)?realRoot:realRoot+path.sep
-    let head='not checked out'
-    if(target.startsWith(boundary)&&fs.existsSync(path.join(target,'.git'))) {
-      const actual=fs.realpathSync(target)
-      if(actual!==target) throw Error('Cannot check a Git submodule through a symlink.')
-      try {
-        const top=git('-C',target,'rev-parse','--show-toplevel')
-        head=top===target?git('-C',target,'rev-parse','--verify','HEAD'):'not checked out'
-      } catch {throw Error('Could not read a checked-out submodule commit.')}
-    }
-    heads.push([key,head])
+    if(start!==entries.length) throw Error('Incomplete Git index record.')
   }
-  return hash(JSON.stringify(heads))
+  try {visit(fs.realpathSync(root),[])} catch {throw Error('Could not check Git submodules (invalid checkout or traversal limit).')}
+  return {submoduleStamp:hash(JSON.stringify(heads)),submoduleWorkStamp:hash(JSON.stringify(work)),
+    nestedSubmoduleStamp:hash(JSON.stringify([nested,nestedIndex]))}
 }
 
-function snapshot(root) {
-  // Do not hide new submodule work because of a local or repository ignore setting.
-  const status=statusRecords(gitBytes('-C',root,'status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignore-submodules=none'))
-  const staged=git('-C',root,'diff','--cached','--raw','--no-abbrev','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=none','-z','--')
-  const files=status.map(s=>{
+function fileStamps(root,status) {
+  return status.map(s=>{
     const raw=s.subarray(3), name=raw.toString('utf8')
     const roundTrips=raw.equals(Buffer.from(name))
     const target=roundTrips?path.join(root,name):Buffer.concat([Buffer.from(root+path.sep),raw])
@@ -91,20 +103,58 @@ function snapshot(root) {
     // Keep valid UTF-8 snapshots compatible; undecodable paths use byte identity.
     return [roundTrips?s.toString('utf8'):[s.toString('ascii',0,3),raw.toString('base64')],sig]
   })
-  let head='unborn', branch='detached'
+}
+
+// Hash the exact symbolic ref separately from the redacted display name.
+function branchIdentity(root) {
+  const r=spawnSync('git',['-C',root,'symbolic-ref','-q','HEAD'],{
+    env:{...process.env,GIT_OPTIONAL_LOCKS:'0'},stdio:['ignore','pipe','pipe'],maxBuffer:64*1024
+  })
+  if(!r.error&&r.status===1) return {branch:'detached',branchStamp:hash('detached')}
+  if(r.error||r.status!==0||!r.stdout?.length) throw Error('Could not read the current Git branch.')
+  const ref=r.stdout.subarray(0,r.stdout.at(-1)===10?-1:undefined)
+  return {branch:clean(ref.toString('utf8').replace(/^refs\/heads\//,'')),branchStamp:hash(ref)}
+}
+
+// Read only marker presence in this worktree, not operation messages or commits.
+function operationStamp(root) {
+  const gitDir=git('-C',root,'rev-parse','--absolute-git-dir')
+  const markers=['MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-merge','rebase-apply',
+    'BISECT_START','sequencer']
+  const present=markers.filter(marker=>{
+    try {fs.lstatSync(path.join(gitDir,marker));return true}
+    catch(e) {if(e.code==='ENOENT') return false;throw e}
+  })
+  return hash(JSON.stringify(present))
+}
+
+function snapshot(root) {
+  // Do not hide new submodule work because of a local or repository ignore setting.
+  const status=statusRecords(gitBytes('-C',root,'status','--porcelain=v1','--no-renames','-z','--untracked-files=all','--ignore-submodules=none'))
+  const staged=gitBytes('-C',root,'diff','--cached','--raw','--no-abbrev','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=none','-z','--')
+  // Keep the old text digest for legacy exports, and preserve exact staged path bytes for new ones.
+  const indexBytesStamp=hash(staged);
+  const indexStamp=hash(staged.toString('utf8').replace(/\n$/,''));
+  // A raw staged diff can report only U even when the candidate blobs changed.
+  const unmerged=status.some(record=>/^(DD|AU|UD|UA|DU|AA|UU)$/.test(record.toString('ascii',0,2)))
+  const conflictStamp=hash(unmerged?gitBytes('-C',root,'ls-files','--unmerged','--stage','-z'):'');
+  const files=fileStamps(root,status)
+  let head='unborn'
   try {head=git('rev-parse','--verify','HEAD')} catch {}
-  try {branch=git('symbolic-ref','--short','HEAD')} catch {}
-  return {head,branch:clean(branch),stamp:hash(JSON.stringify(files)),indexStamp:hash(staged),submoduleStamp:submoduleStamp(root),count:status.length,
+  return {head,...branchIdentity(root),stamp:hash(JSON.stringify(files)),indexStamp,indexBytesStamp,conflictStamp,operationStamp:operationStamp(root),...submoduleStamps(root),count:status.length,
     paths:status.slice(0,40).map(s=>s.toString('ascii',0,3)+clean(s.subarray(3).toString('utf8')).slice(0,200))}
 }
 
 function changesSince(old,now) {
   const drift=[]
-  if(old.branch!==now.branch) drift.push('branch')
+  if(old.branchStamp===undefined?old.branch!==now.branch:old.branchStamp!==now.branchStamp) drift.push('branch')
   if(old.head!==now.head) drift.push('commit')
-  if(old.indexStamp!==undefined&&old.indexStamp!==now.indexStamp) drift.push('staged changes')
-  if(old.stamp!==now.stamp) drift.push('working tree')
+  if(old.operationStamp!==undefined&&old.operationStamp!==now.operationStamp) drift.push('Git operation')
+  const stagedChanged=old.indexBytesStamp!==undefined?old.indexBytesStamp!==now.indexBytesStamp:old.indexStamp!==undefined&&old.indexStamp!==now.indexStamp
+  if(stagedChanged||(old.conflictStamp!==undefined&&old.conflictStamp!==now.conflictStamp)) drift.push('staged changes')
+  if(old.stamp!==now.stamp||(old.submoduleWorkStamp!==undefined&&old.submoduleWorkStamp!==now.submoduleWorkStamp)) drift.push('working tree')
   if(old.submoduleStamp!==undefined&&old.submoduleStamp!==now.submoduleStamp) drift.push('submodule commits')
+  if(old.nestedSubmoduleStamp!==undefined&&old.nestedSubmoduleStamp!==now.nestedSubmoduleStamp) drift.push('nested submodules')
   return drift
 }
 
@@ -116,7 +166,12 @@ function render(data,now,drift) {
     'Now: '+now.branch+' @ '+now.head.slice(0,10),
     drift.length?'WARNING · Changed since export: '+drift.join(', '):'No Git drift detected.',
     ...(old.submoduleStamp===undefined?['This snapshot predates submodule commit detection. Export again to enable it.']:[]),
-    ...(old.indexStamp===undefined?['This snapshot predates staged-change detection. Export again to enable it.']:[]),
+    ...(old.submoduleWorkStamp===undefined?['This snapshot predates direct submodule edit detection. Export again to enable it.']:[]),
+    ...(old.branchStamp===undefined?['This snapshot predates exact branch detection. Export again to enable it.']:[]),
+    ...(old.indexBytesStamp===undefined?['This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.']:[]),
+    ...(old.nestedSubmoduleStamp===undefined?['This snapshot predates nested submodule detection. Export again to enable it.']:[]),
+    ...(old.operationStamp===undefined?['This snapshot predates Git operation detection. Export again to enable it.']:[]),
+    ...(old.conflictStamp===undefined?['This snapshot predates unresolved index stage detection. Export again to enable it.']:[]),
     '',...Object.entries(data.notes).map(([k,v])=>'## '+k+'\n'+v+'\n'),
     '## Changed paths at export ('+old.count+')',...old.paths,
     old.count>40?'… '+(old.count-40)+' more':'',
@@ -125,16 +180,26 @@ function render(data,now,drift) {
 
 function printGitCheck(snapshot,drift,json) {
   const unavailable=[]
-  if(snapshot.indexStamp===undefined) unavailable.push('staged changes')
+  if(snapshot.indexBytesStamp===undefined) unavailable.push('staged changes')
   if(snapshot.submoduleStamp===undefined) unavailable.push('submodule commits')
+  if(snapshot.submoduleWorkStamp===undefined) unavailable.push('submodule working tree')
+  if(snapshot.branchStamp===undefined) unavailable.push('branch')
+  if(snapshot.nestedSubmoduleStamp===undefined) unavailable.push('nested submodules')
+  if(snapshot.conflictStamp===undefined) unavailable.push('conflict stages')
+  if(snapshot.operationStamp===undefined) unavailable.push('Git operation')
   if(json) {
     const codes={'branch':'branch','commit':'commit','staged changes':'staged_changes',
-      'working tree':'working_tree','submodule commits':'submodule_commits'}
+      'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules','conflict stages':'conflict_stages','Git operation':'git_operation'}
     console.log(JSON.stringify({version:1,status:drift.length?'drift':'no_drift_detected',
       changes:drift.map(x=>codes[x]),unavailable:unavailable.map(x=>codes[x])}))
   } else {
     console.log(drift.length?'Git drift: '+drift.join(', '):'No Git drift detected.')
-    if(unavailable.includes('staged changes')) console.log('This snapshot predates staged-change detection. Export again to enable it.')
+    if(unavailable.includes('branch')) console.log('This snapshot predates exact branch detection. Export again to enable it.')
+    if(unavailable.includes('staged changes')) console.log('This snapshot predates staged-change detection for exact filename bytes. Export again to enable it.')
+    if(unavailable.includes('submodule working tree')) console.log('This snapshot predates direct submodule edit detection. Export again to enable it.')
+    if(unavailable.includes('nested submodules')) console.log('This snapshot predates nested submodule detection. Export again to enable it.')
+    if(unavailable.includes('Git operation')) console.log('This snapshot predates Git operation detection. Export again to enable it.')
+    if(unavailable.includes('conflict stages')) console.log('This snapshot predates unresolved index stage detection. Export again to enable it.')
     if(unavailable.includes('submodule commits')) console.log('This snapshot predates submodule commit detection. Export again to enable it.')
   }
   if(drift.length) process.exitCode=3
@@ -145,7 +210,7 @@ let quietCheckErrors=false
 async function main() {
   const [cmd,...args]=process.argv.slice(2)
   if(!cmd||['help','--help','-h'].includes(cmd)) return console.log(help)
-  if(cmd==='--version') return console.log('0.2.1')
+  if(cmd==='--version') return console.log(version)
   if(!['export','import','clear'].includes(cmd)) throw Error(help)
   const keys=cmd==='export'?['from','session','task','decision','error','next']:cmd==='import'?['to']:[]
   const options=Object.fromEntries(keys.map(k=>[k,{type:'string'}]))
@@ -185,7 +250,7 @@ async function main() {
     } finally {fs.rmSync(tmp,{force:true})}
     return console.log('Saved locally · '+turns.length+' messages · '+data.git.count+' changed paths. Review with agentshift import')
   }
-  if(!fs.existsSync(file)) throw Error('No snapshot for this checkout. Run agentshift export first.')
+  if(!fs.existsSync(file)) throw Error('No snapshot for this checkout. Run agentshift export here; linked worktrees have separate snapshots.')
   const st=fs.lstatSync(file)
   if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)||st.size>512*1024)
     throw Error('Unsafe snapshot. Expected a private regular file under 512 KiB.')
@@ -199,7 +264,7 @@ async function main() {
       !Array.isArray(g.paths)||g.paths.length>40||!g.paths.every(p=>typeof p==='string')||
       !Number.isInteger(g.count)||typeof g.head!=='string'||typeof g.branch!=='string'||
       !/^[a-f0-9]{64}$/.test(g.stamp)||(g.indexStamp!==undefined&&
-        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||typeof data.date!=='string'||
+        (typeof g.indexStamp!=='string'||!(/^[a-f0-9]{64}$/).test(g.indexStamp)))||(g.indexBytesStamp!==undefined&&(typeof g.indexBytesStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.indexBytesStamp)))||(g.submoduleStamp!==undefined&&(typeof g.submoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleStamp)))||(g.branchStamp!==undefined&&(typeof g.branchStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.branchStamp)))||(g.submoduleWorkStamp!==undefined&&(typeof g.submoduleWorkStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.submoduleWorkStamp)))||(g.nestedSubmoduleStamp!==undefined&&(typeof g.nestedSubmoduleStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.nestedSubmoduleStamp)))||(g.conflictStamp!==undefined&&(typeof g.conflictStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.conflictStamp)))||(g.operationStamp!==undefined&&(typeof g.operationStamp!=='string'||!/^[a-f0-9]{64}$/.test(g.operationStamp)))||typeof data.date!=='string'||
       !Object.entries(data.notes).every(([k,v])=>['task','next','error','decision'].includes(k)&&typeof v==='string'))
       throw Error()
   } catch {throw Error('Invalid snapshot. Export again to replace it.')}
@@ -213,7 +278,7 @@ async function main() {
       process.exitCode=3
       return
     }
-    if(data.git.indexStamp===undefined||data.git.submoduleStamp===undefined)
+    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined||data.git.conflictStamp===undefined||data.git.operationStamp===undefined)
       throw Error('Snapshot lacks current Git checks. Export again before importing.')
   }
   if(v.check) return printGitCheck(data.git,drift,v.json)

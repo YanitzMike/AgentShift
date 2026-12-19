@@ -12,11 +12,13 @@ function setup(t) {
  const cwd=home+'/repo'
  fs.mkdirSync(cwd)
  const env={HOME:home,PATH:process.env.PATH}
- function run(...args){
-   const r=spawnSync(args[0],args.slice(1),{cwd,env,encoding:'utf8'})
+ function runFrom(dir,...args){
+   const r=spawnSync(args[0],args.slice(1),{cwd:dir,env,encoding:'utf8'})
    return {out:r.stdout+r.stderr,status:r.status}
  }
- const call=(...args)=>run(process.execPath,cli,...args)
+ const run=(...args)=>runFrom(cwd,...args)
+ const callFrom=(dir,...args)=>runFrom(dir,process.execPath,cli,...args)
+ const call=(...args)=>callFrom(cwd,...args)
  run('git','init','-b','main')
  function log(name,rows){
    const f=home+'/'+name+'.jsonl'
@@ -24,7 +26,7 @@ function setup(t) {
    fs.writeFileSync(f,rows.map(r=>JSON.stringify(r)).join('\n')+'\n{')
    return f
  }
- return {home,cwd,call,run,log}
+ return {home,cwd,call,callFrom,run,log}
 }
 test('Codex discovery, partial JSONL, redaction and exclusion of tool output',t=>{
  const {cwd,log,call}=setup(t)
@@ -114,7 +116,7 @@ test('no Git repo or invalid options fail closed',t=>{
  assert.equal(call('export','--from','unknown').status,1)
  assert.equal(call('export','--session','x').status,1)
  assert.equal(call('import','--to','echo').status,1)
- assert.equal(run(process.execPath,cli,'--version').out.trim(),'0.2.1')
+ assert.equal(run(process.execPath,cli,'--version').status,0)
 })
 
 test('check reports Git drift without printing handoff or launching an agent',t=>{
@@ -167,6 +169,7 @@ test('legacy snapshots remain readable and report that a new export is needed',t
  const file=path.join(dir,fs.readdirSync(dir)[0])
  const saved=JSON.parse(fs.readFileSync(file,'utf8'))
  delete saved.git.indexStamp
+ delete saved.git.indexBytesStamp
  delete saved.git.submoduleStamp
  fs.writeFileSync(file,JSON.stringify(saved))
  const check=call('import','--check')
@@ -266,6 +269,54 @@ test('detect new submodule work even when parent status is configured to ignore 
  })
 })
 
+test('detect edits and newly staged content inside an already-dirty direct submodule',t=>{
+ const {cwd,home,call,run}=setup(t)
+ const child='fixture module'
+ const modulePath=path.join(cwd,child)
+ fs.mkdirSync(modulePath)
+ const file=path.join(modulePath,'tracked.txt')
+ const inChild=(...args)=>run('git','-C',child,...args)
+ const commit=(message)=>['-c','user.email=test@example.org','-c','user.name=Demo','commit','-m',message]
+ assert.equal(inChild('init','-b','main').status,0)
+ fs.writeFileSync(file,'original')
+ assert.equal(inChild('add','tracked.txt').status,0)
+ assert.equal(inChild(...commit('base')).status,0)
+ assert.equal(run('git','add','--',child).status,0)
+ assert.equal(run('git',...commit('gitlink')).status,0)
+ const check=()=>call('import','--check','--json','--require-current')
+ const save=()=>assert.equal(call('export','--task','private fixture').status,0)
+ const assertDrift=()=>{
+   const result=check()
+   assert.equal(result.status,3)
+   assert.deepEqual(JSON.parse(result.out),{version:1,status:'drift',changes:['working_tree'],unavailable:[]})
+ }
+ fs.writeFileSync(file,'dirty before export')
+ const parentStatus=run('git','status','--porcelain').out
+ assert.match(parentStatus,/fixture module/)
+ save()
+ assert.equal(check().status,0)
+ fs.appendFileSync(file,' and after export')
+ assert.equal(run('git','status','--porcelain').out,parentStatus)
+ assertDrift()
+
+ assert.equal(inChild('add','tracked.txt').status,0)
+ save()
+ fs.appendFileSync(file,' and staged again')
+ assert.equal(inChild('add','tracked.txt').status,0)
+ assertDrift()
+
+ save()
+ const dir=path.join(home,'.agentshift')
+ const snapshotFile=path.join(dir,fs.readdirSync(dir)[0])
+ const old=JSON.parse(fs.readFileSync(snapshotFile,'utf8'))
+ delete old.git.submoduleWorkStamp
+ fs.writeFileSync(snapshotFile,JSON.stringify(old))
+ assert.equal(check().status,1)
+ const legacy=call('import','--check','--json')
+ assert.equal(legacy.status,0)
+ assert.deepEqual(JSON.parse(legacy.out).unavailable,['submodule_working_tree'])
+})
+
 test('JSON check returns stable codes without saved notes, file names or branch names',t=>{
  const {cwd,call,run}=setup(t)
  assert.equal(run('git','switch','-c','private-branch-name').status,0)
@@ -299,6 +350,7 @@ test('JSON check distinguishes an old snapshot from one with Git checks availabl
  const file=path.join(dir,fs.readdirSync(dir)[0])
  const stored=JSON.parse(fs.readFileSync(file,'utf8'))
  delete stored.git.indexStamp
+ delete stored.git.indexBytesStamp
  delete stored.git.submoduleStamp
  fs.writeFileSync(file,JSON.stringify(stored))
  const old=call('import','--check','--json')
@@ -392,4 +444,250 @@ test('strict check reports machine-readable drift without showing the handoff',t
    version:1,status:'drift',changes:['working_tree'],unavailable:['submodule_commits']
  })
  assert.doesNotMatch(changed.out,/private fixture note|untracked-private-name/)
+})
+
+test('branch identity detects branch switches without exposing redacted names or confusing tags',t=>{
+ const {cwd,home,call,run}=setup(t)
+ fs.writeFileSync(path.join(cwd,'fixture.txt'),'test')
+ assert.equal(run('git','add','fixture.txt').status,0)
+ assert.equal(run('git','-c','user.email=fixture@example.com','-c','user.name=Fixture','commit','-m','base').status,0)
+ const check=()=>call('import','--check','--json','--require-current')
+ const save=()=>assert.equal(call('export','--task','synthetic test').status,0)
+ const assertBranchDrift=()=>{
+   const r=check()
+   assert.equal(r.status,3)
+   assert.deepEqual(JSON.parse(r.out),{version:1,status:'drift',changes:['branch'],unavailable:[]})
+ }
+ const first='sk-'+'a'.repeat(16), next='sk-'+'b'.repeat(16)
+ assert.equal(run('git','switch','-c',first).status,0)
+ save()
+ assert.equal(run('git','tag',first).status,0)
+ assert.equal(check().status,0)
+ assert.equal(run('git','switch','-c',next).status,0)
+ assertBranchDrift()
+ assert.doesNotMatch(call('import').out,new RegExp(first+'|'+next))
+ assert.equal(run('git','switch','-c','detached').status,0)
+ save()
+ assert.equal(run('git','switch','--detach').status,0)
+ assertBranchDrift()
+
+ save()
+ const dir=path.join(home,'.agentshift')
+ const f=path.join(dir,fs.readdirSync(dir)[0])
+ const old=JSON.parse(fs.readFileSync(f,'utf8'))
+ delete old.git.branchStamp
+ fs.writeFileSync(f,JSON.stringify(old))
+ assert.equal(check().status,1)
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['branch'])
+})
+
+
+test('linked worktrees keep snapshots and drift private to each checkout',t=>{
+ const {home,cwd,call,callFrom,run}=setup(t)
+ const file='fixture.txt'
+ const linked=path.join(home,'linked worktree with spaces')
+ fs.writeFileSync(path.join(cwd,file),'base')
+ assert.equal(run('git','add',file).status,0)
+ assert.equal(run('git','-c','user.email=fixture@example.com','-c','user.name=Fixture','commit','-m','base').status,0)
+ assert.equal(run('git','worktree','add','-b','linked-fixture',linked,'HEAD').status,0)
+ const strict=['import','--check','--json','--require-current']
+ const other=(...args)=>callFrom(linked,...args)
+ assert.equal(call('export','--task','primary fixture handoff').status,0)
+ assert.equal(other(...strict).status,1)
+ const missing=other('import')
+ assert.equal(missing.status,1)
+ assert.match(missing.out,/No snapshot for this checkout/)
+ assert.doesNotMatch(missing.out,/primary fixture handoff/)
+ assert.equal(other('export','--task','linked fixture handoff').status,0)
+ assert.match(other('import').out,/linked fixture handoff/)
+ assert.doesNotMatch(other('import').out,/primary fixture handoff/)
+ fs.appendFileSync(path.join(linked,file),'\nchanged')
+ assert.equal(call(...strict).status,0)
+ const changed=other(...strict)
+ assert.equal(changed.status,3)
+ assert.deepEqual(JSON.parse(changed.out),{version:1,status:'drift',changes:['working_tree'],unavailable:[]})
+ assert.doesNotMatch(changed.out,/fixture\.txt|fixture handoff|linked worktree/)
+ assert.equal(other('clear').status,0)
+ assert.equal(other(...strict).status,1)
+ assert.equal(call(...strict).status,0)
+ assert.match(call('import').out,/primary fixture handoff/)
+})
+
+test('staging the same blob under distinct non-UTF-8 names reports staged drift',{skip:process.platform==='win32'},t=>{
+ const {home,cwd,call,run}=setup(t)
+ const env={HOME:home,PATH:process.env.PATH}
+ const add=spawnSync('git',['hash-object','-w','--stdin'],{cwd,env,input:'same staged blob',encoding:'utf8'})
+ assert.equal(add.status,0)
+ const oid=add.stdout.trim()
+ const zero='0'.repeat(oid.length)
+ const prefix='local-fixture-'
+ const probe=Buffer.concat([Buffer.from(cwd+'/'+prefix),Buffer.from([0xff])])
+ try {fs.writeFileSync(probe,'probe');fs.unlinkSync(probe)}
+ catch(error) {
+   if(error.code!=='EILSEQ') throw error
+   t.skip('This filesystem rejects non-UTF-8 filenames')
+   return
+ }
+ const rec=(mode,sha,byte)=>Buffer.concat([Buffer.from(mode+' '+sha+'\t'+prefix),Buffer.from([byte,0])])
+ const stage=(...records)=>spawnSync('git',['update-index','-z','--index-info'],{cwd,env,input:Buffer.concat(records),encoding:'utf8'})
+ const raw=()=>spawnSync('git',['diff','--cached','--raw','--no-abbrev','--no-renames','-z'],{cwd,env}).stdout
+ assert.equal(stage(rec('100644',oid,0xfe)).status,0)
+ const old=raw()
+ assert.equal(call('export','--task','private fixture').status,0)
+ assert.equal(stage(rec('0',zero,0xfe),rec('100644',oid,0xff)).status,0)
+ const now=raw()
+ assert.notDeepEqual(now,old)
+ assert.equal(now.toString('utf8'),old.toString('utf8'),'legacy UTF-8 comparison collapses the paths')
+ const check=(...opts)=>call('import','--check','--json',...opts)
+ const drift=check('--require-current')
+ assert.equal(drift.status,3)
+ assert.deepEqual(JSON.parse(drift.out),{version:1,status:'drift',changes:['staged_changes','working_tree'],unavailable:[]})
+ assert.doesNotMatch(drift.out,/local-fixture|private fixture/)
+ const dir=path.join(home,'.agentshift'), file=path.join(dir,fs.readdirSync(dir)[0])
+ const saved=JSON.parse(fs.readFileSync(file,'utf8'))
+ delete saved.git.indexBytesStamp
+ fs.writeFileSync(file,JSON.stringify(saved))
+ const legacy=check('--require-current')
+ assert.equal(legacy.status,3)
+ assert.deepEqual(JSON.parse(legacy.out),{version:1,status:'drift',changes:['working_tree'],unavailable:['staged_changes']})
+ assert.equal(stage(rec('0',zero,0xff),rec('100644',oid,0xfe)).status,0)
+ assert.equal(check('--require-current').status,1)
+ assert.deepEqual(JSON.parse(check().out).unavailable,['staged_changes'])
+})
+
+test('nested submodule edits are detected even when already dirty and hidden by parent Git',t=>{
+ const {cwd,home,call,run}=setup(t)
+ const child='child root',leaf=child+'/nested module';
+ fs.mkdirSync(path.join(cwd,leaf),{recursive:true})
+ const gitAt=(dir,...args)=>run('git','-C',dir,...args)
+ const commit=(dir,msg)=>assert.equal(gitAt(dir,'-c','user.email=fixture@example.org','-c','user.name=Fixture','commit','-m',msg).status,0)
+ for(const dir of [child,leaf]) assert.equal(gitAt(dir,'init','-b','main').status,0)
+ const file=path.join(cwd,leaf,'file.txt')
+ fs.writeFileSync(file,'base')
+ assert.equal(gitAt(leaf,'add','file.txt').status,0)
+ commit(leaf,'leaf')
+ fs.writeFileSync(path.join(cwd,child,'.gitmodules'),'[submodule "fixture"]\n\tpath = nested module\n\turl = ./fixture-only\n\tignore = all\n')
+ assert.equal(gitAt(child,'add','--','.gitmodules','nested module').status,0)
+ commit(child,'child')
+ assert.equal(gitAt('.','add','--',child).status,0)
+ commit('.','root')
+ fs.appendFileSync(file,' already dirty')
+ const check=()=>call('import','--check','--json','--require-current')
+ const save=()=>assert.equal(call('export','--task','private fixture').status,0)
+ const expectNested=({allowParentStatus=false}={})=>{
+   const r=check()
+   assert.equal(r.status,3)
+   const result=JSON.parse(r.out)
+   if(allowParentStatus) result.changes=result.changes.filter(code=>code!=='working_tree')
+   assert.deepEqual(result,{version:1,status:'drift',changes:['nested_submodules'],unavailable:[]})
+ }
+ save()
+ assert.equal(check().status,0)
+ const before=gitAt('.','status','--porcelain','--ignore-submodules=none').out
+ fs.appendFileSync(file,' changed')
+ assert.equal(gitAt('.','status','--porcelain','--ignore-submodules=none').out,before)
+ expectNested()
+
+ assert.equal(gitAt(leaf,'add','file.txt').status,0)
+ save()
+ commit(leaf,'new revision')
+ expectNested()
+
+ save()
+ const newHead=gitAt(leaf,'rev-parse','HEAD').out.trim()
+ assert.match(newHead,/^[a-f0-9]{40}$/)
+ assert.equal(gitAt(child,'update-index','--cacheinfo','160000,'+newHead+',nested module').status,0)
+ expectNested({allowParentStatus:true})
+
+ save()
+ const p=path.join(home,'.agentshift',fs.readdirSync(path.join(home,'.agentshift'))[0])
+ const old=JSON.parse(fs.readFileSync(p,'utf8'))
+ delete old.git.nestedSubmoduleStamp
+ fs.writeFileSync(p,JSON.stringify(old))
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['nested_submodules'])
+ assert.equal(check().status,1)
+})
+
+test('changing an unresolved index stage reports drift without changing the working file',t=>{
+ const {cwd,home,call,run}=setup(t)
+ const file=path.join(cwd,'private-conflicted-file')
+ fs.writeFileSync(file,'common ancestor')
+ assert.equal(run('git','add','--','private-conflicted-file').status,0)
+ assert.equal(run('git','-c','user.email=fixture@example.org','-c','user.name=Fixture','commit','-m','base').status,0)
+ const oid=text=>{
+   const temp=path.join(home,'blob')
+   fs.writeFileSync(temp,text)
+   const result=run('git','hash-object','-w',temp)
+   assert.equal(result.status,0)
+   return result.out.trim()
+ }
+ const [base,ours,theirs,replacement]=['common ancestor','ours','theirs','other theirs'].map(oid)
+ const stage=(stage3)=>{
+   const data='0 '+base.replace(/./g,'0')+'\tprivate-conflicted-file\n'+[base,ours,stage3].map((id,i)=>'100644 '+id+' '+(i+1)+'\tprivate-conflicted-file\n').join('')
+   const z=spawnSync('git',['update-index','--index-info'],{cwd,input:data,env:{HOME:home,PATH:process.env.PATH},encoding:'utf8'})
+   assert.equal(z.status,0,z.stderr)
+ }
+ stage(theirs)
+ const status=run('git','status','--porcelain').out
+ const raw=run('git','diff','--cached','--raw','--no-abbrev').out
+ assert.match(status,/UU private-conflicted-file/)
+ assert.equal(call('export','--task','private handoff').status,0)
+ const check=()=>call('import','--check','--json','--require-current')
+ assert.equal(check().status,0)
+ stage(replacement)
+ assert.equal(fs.readFileSync(file,'utf8'),'common ancestor')
+ assert.equal(run('git','status','--porcelain').out,status)
+ assert.equal(run('git','diff','--cached','--raw','--no-abbrev').out,raw)
+ const drift=check()
+ assert.equal(drift.status,3)
+ assert.deepEqual(JSON.parse(drift.out),{version:1,status:'drift',changes:['staged_changes'],unavailable:[]})
+ assert.doesNotMatch(drift.out,/private-conflicted-file|private handoff/)
+ assert.equal(call('export','--task','private handoff').status,0)
+ const dir=path.join(home,'.agentshift')
+ const snapshotFile=path.join(dir,fs.readdirSync(dir)[0])
+ const saved=JSON.parse(fs.readFileSync(snapshotFile,'utf8'))
+ delete saved.git.conflictStamp
+ fs.writeFileSync(snapshotFile,JSON.stringify(saved))
+ assert.equal(check().status,1)
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['conflict_stages'])
+})
+
+test('a pending merge changes the handoff even when HEAD and the working tree stay fixed',t=>{
+ const {home,cwd,run,call}=setup(t)
+ const commit=name=>run('git','-c','user.name=Test','-c','user.email=test@example.org','commit','--allow-empty','-m',name)
+ assert.equal(commit('base').status,0)
+ assert.equal(run('git','switch','-c','fixture-side').status,0)
+ assert.equal(commit('side').status,0)
+ assert.equal(run('git','switch','main').status,0)
+ assert.equal(commit('main').status,0)
+ const head=run('git','rev-parse','HEAD').out
+ const check=()=>call('import','--check','--json','--require-current')
+ assert.equal(call('export','--task','private operation note').status,0)
+ assert.equal(check().status,0)
+ assert.equal(run('git','-c','user.name=Test','-c','user.email=test@example.org','merge','--no-ff','--no-commit','fixture-side').status,0)
+ assert.equal(run('git','rev-parse','HEAD').out,head)
+ assert.equal(run('git','status','--porcelain').out,'')
+ const marker=path.join(cwd,'.git','MERGE_HEAD'),before=fs.readFileSync(marker,'utf8')
+ const drift=check()
+ assert.equal(drift.status,3)
+ assert.deepEqual(JSON.parse(drift.out),{version:1,status:'drift',changes:['git_operation'],unavailable:[]})
+ assert.doesNotMatch(drift.out,/private operation note|fixture-side|[a-f0-9]{40}/)
+ assert.equal(fs.readFileSync(marker,'utf8'),before)
+ assert.equal(call('export','--task','private operation note').status,0)
+ assert.equal(check().status,0)
+ assert.equal(run('git','merge','--abort').status,0)
+ assert.equal(check().status,3)
+ const dir=path.join(home,'.agentshift'),file=path.join(dir,fs.readdirSync(dir)[0])
+ const legacy=JSON.parse(fs.readFileSync(file,'utf8'))
+ delete legacy.git.operationStamp
+ fs.writeFileSync(file,JSON.stringify(legacy))
+ assert.equal(check().status,1)
+ assert.deepEqual(JSON.parse(call('import','--check','--json').out).unavailable,['git_operation'])
+})
+
+test('the CLI version and help banner match the shipped package',t=>{
+ const {call}=setup(t)
+ const {version}=JSON.parse(fs.readFileSync(new URL('./package.json',import.meta.url),'utf8'))
+ assert.equal(call('--version').out.trim(),version)
+ assert.ok(call('--help').out.startsWith('AgentShift '+version+' ·'))
 })
