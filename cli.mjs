@@ -178,7 +178,7 @@ function render(data,now,drift) {
     ...data.turns.map(t=>'### '+t.role+'\n'+t.text+'\n')].join('\n').trim()
 }
 
-function printGitCheck(snapshot,drift,json) {
+function unavailableGitChecks(snapshot) {
   const unavailable=[]
   if(snapshot.indexBytesStamp===undefined) unavailable.push('staged changes')
   if(snapshot.submoduleStamp===undefined) unavailable.push('submodule commits')
@@ -187,6 +187,11 @@ function printGitCheck(snapshot,drift,json) {
   if(snapshot.nestedSubmoduleStamp===undefined) unavailable.push('nested submodules')
   if(snapshot.conflictStamp===undefined) unavailable.push('conflict stages')
   if(snapshot.operationStamp===undefined) unavailable.push('Git operation')
+  return unavailable
+}
+
+function printGitCheck(snapshot,drift,json) {
+  const unavailable=unavailableGitChecks(snapshot)
   if(json) {
     const codes={'branch':'branch','commit':'commit','staged changes':'staged_changes',
       'working tree':'working_tree','submodule commits':'submodule_commits','submodule working tree':'submodule_working_tree','nested submodules':'nested_submodules','conflict stages':'conflict_stages','Git operation':'git_operation'}
@@ -278,8 +283,9 @@ async function main() {
       process.exitCode=3
       return
     }
-    if(data.git.indexBytesStamp===undefined||data.git.submoduleStamp===undefined||data.git.submoduleWorkStamp===undefined||data.git.branchStamp===undefined||data.git.nestedSubmoduleStamp===undefined||data.git.conflictStamp===undefined||data.git.operationStamp===undefined)
-      throw Error('Snapshot lacks current Git checks. Export again before importing.')
+    const unavailable=unavailableGitChecks(data.git)
+    if(unavailable.length)
+      throw Error('Snapshot lacks current Git checks: '+unavailable.join(', ')+'. Run agentshift export again in this checkout using your original export options.')
   }
   if(v.check) return printGitCheck(data.git,drift,v.json)
   const prompt=clean(render(data,current,drift))

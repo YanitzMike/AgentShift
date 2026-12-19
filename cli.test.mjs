@@ -429,19 +429,26 @@ test('strict check reports machine-readable drift without showing the handoff',t
  const file=path.join(dir,fs.readdirSync(dir)[0])
  const old=JSON.parse(fs.readFileSync(file,'utf8'))
  delete old.git.submoduleStamp
+ delete old.git.operationStamp
  fs.writeFileSync(file,JSON.stringify(old))
  const incomplete=call(...strict)
  assert.equal(incomplete.status,1)
  assert.match(incomplete.out,/^AgentShift · Check failed/)
  assert.doesNotMatch(incomplete.out,/private fixture note|no_drift_detected/)
  assert.equal(call('import','--check','--json').status,0)
- assert.match(call('import','--check','--require-current').out,/Snapshot lacks current Git checks/)
+ for(const flags of [['--check','--require-current'],['--require-current']]){
+   const human=call('import',...flags)
+   assert.equal(human.status,1)
+   assert.match(human.out,/Snapshot lacks current Git checks: submodule commits, Git operation\./)
+   assert.match(human.out,/Run agentshift export again in this checkout/)
+   assert.doesNotMatch(human.out,/private fixture note|No Git drift detected/)
+ }
 
  fs.writeFileSync(path.join(cwd,'untracked-private-name'),'changed')
  const changed=call(...strict)
  assert.equal(changed.status,3)
  assert.deepEqual(JSON.parse(changed.out),{
-   version:1,status:'drift',changes:['working_tree'],unavailable:['submodule_commits']
+   version:1,status:'drift',changes:['working_tree'],unavailable:['submodule_commits','git_operation']
  })
  assert.doesNotMatch(changed.out,/private fixture note|untracked-private-name/)
 })
