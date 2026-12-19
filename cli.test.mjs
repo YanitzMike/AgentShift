@@ -92,6 +92,20 @@ test('private permissions, clear and non-interactive guard',t=>{
  assert.equal(call('clear').status,0)
  assert.equal(call('import').status,1)
 })
+test('non-interactive handoff does not print the private preview',t=>{
+ const {home,cwd,call}=setup(t)
+ const note='Private example for preview only'
+ assert.equal(call('export','--task',note).status,0)
+ for(const client of ['codex','claude']){
+   const r=spawnSync(process.execPath,[cli,'import','--to',client],
+     {cwd,env:{HOME:home,PATH:process.env.PATH},encoding:'utf8',input:'y\n'})
+   assert.equal(r.status,1)
+   assert.equal(r.stdout,'')
+   assert.match(r.stderr,/Interactive confirmation required/)
+   assert.ok(!r.stderr.includes(note))
+ }
+ assert.ok(call('import').out.includes(note))
+})
 test('nested checkout and symlinked transcript are excluded',t=>{
  const {cwd,call,run,log,home}=setup(t)
  run('git','init','nested')

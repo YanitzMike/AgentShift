@@ -297,11 +297,11 @@ async function main() {
       throw Error('Snapshot lacks current Git checks: '+unavailable.join(', ')+'. Run agentshift export again in this checkout using your original export options.')
   }
   if(v.check) return printGitCheck(data.git,drift,v.json)
+  if(v.to&&(!process.stdin.isTTY||!process.stdout.isTTY)) throw Error('Interactive confirmation required.')
   const prompt=clean(render(data,current,drift))
   if(Buffer.byteLength(prompt)>110000) throw Error('Handoff too long. Use shorter notes.')
   console.log(prompt)
   if(!v.to) return
-  if(!process.stdin.isTTY||!process.stdout.isTTY) throw Error('Interactive confirmation required.')
   const ui=createInterface({input:process.stdin,output:process.stdout})
   const answer=await ui.question('\nSend this prompt to '+v.to+'? It may reach the provider and appear in process arguments. [y/N] ')
   ui.close()
