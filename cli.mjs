@@ -217,6 +217,15 @@ async function main() {
   if(!cmd||['help','--help','-h'].includes(cmd)) return console.log(help)
   if(cmd==='--version') return console.log(version)
   if(!['export','import','clear'].includes(cmd)) throw Error(help)
+  if(args.length===1&&['--help','-h'].includes(args[0])){
+    const usage=help.split('\n').filter(line=>line.startsWith('  agentshift '+cmd+' '))
+    const detail={
+      export:'Use --task for a manual handoff without reading agent history. Each export replaces the previous handoff in this checkout.',
+      import:'Plain import previews locally. Use --check to hide handoff text. Only --to can start a client, after confirmation.',
+      clear:'Removes only the saved handoff for the current checkout. It does not remove project files or agent history.',
+    }
+    return console.log(['AgentShift '+version+' · '+cmd,'',...usage,'',detail[cmd]].join('\n'))
+  }
   const keys=cmd==='export'?['from','session','task','decision','error','next']:cmd==='import'?['to']:[]
   const options=Object.fromEntries(keys.map(k=>[k,{type:'string'}]))
   if(cmd==='import'){

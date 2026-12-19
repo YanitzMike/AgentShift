@@ -28,6 +28,20 @@ function setup(t) {
  }
  return {home,cwd,call,callFrom,run,log}
 }
+test('subcommand help works outside Git without reading or creating snapshots',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'shift-help-'))
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}))
+ for(const [cmd,expected] of [['export',/--task/],['import',/--check/],['clear',/current checkout/]]){
+   for(const flag of ['--help','-h']){
+     const r=spawnSync(process.execPath,[cli,cmd,flag],{cwd:home,env:{HOME:home,PATH:home},encoding:'utf8'})
+     assert.equal(r.status,0)
+     assert.equal(r.stderr,'')
+     assert.match(r.stdout,expected)
+     assert.ok(r.stdout.includes('agentshift '+cmd))
+   }
+ }
+ assert.deepEqual(fs.readdirSync(home),[])
+})
 test('Codex discovery, partial JSONL, redaction and exclusion of tool output',t=>{
  const {cwd,log,call}=setup(t)
  log('.codex/sessions/2026/12/15/demo',[{type:'session_meta',payload:{cwd}},
