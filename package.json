@@ -1,6 +1,6 @@
 {
   "name": "@yanitzmike/agentshift",
-  "version": "0.2.2",
+  "version": "0.2.3-rc.1",
   "description": "Reviewable local handoffs between Codex and Claude Code",
   "type": "module",
   "bin": {

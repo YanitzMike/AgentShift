@@ -1,4 +1,4 @@
-# AgentShift 0.2.2
+# AgentShift 0.2.3-rc.1
 
 На macOS и Linux нужны Node.js 22 или новее, npm и Git. В Терминале выполни:
 
@@ -8,6 +8,8 @@ agentshift --version
 ```
 
 Это установка из ветки `main` на GitHub. Для обновления повтори команду установки. Если у тебя уже есть архив `.tgz`, можно поставить его через `npm install -g ./имя-файла.tgz` вместо скачивания из GitHub.
+
+Чтобы установить предварительную сборку, укажи `github:YanitzMike/AgentShift#dot/check-handoff-drift` вместо `#main`. Номер проверь командой `agentshift --version`.
 
 Начни с [примера без подписки](README.md#try-without-a-subscription): он работает во временном репозитории, не читает историю и не запускает модели.
 

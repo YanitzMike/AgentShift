@@ -2,7 +2,7 @@
 <h1 align="center">AgentShift</h1>
 <p align="center"><strong>Switch agents. Keep context.</strong><br>Move a task between Claude Code and Codex in one Git checkout.</p>
 <p align="center"><a href="https://yanitzmike.github.io/AgentShift/#demo">Interactive demo</a> · <a href="#quick-start">Quick start</a> · <a href="START-RU.md">Русский</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
-<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.2 beta · MIT · Zero runtime dependencies</p>
+<p align="center"><a href="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml"><img src="https://github.com/YanitzMike/AgentShift/actions/workflows/test.yml/badge.svg" alt="CLI tests"></a> &nbsp; 0.2.3-rc.1 preview · MIT · Zero runtime dependencies</p>
 
 ## Quick start
 
@@ -14,6 +14,8 @@ agentshift --version
 ```
 
 This installs the version on GitHub's `main` branch, not from the npm registry. Re-run the install command to update.
+
+To try this preview before it reaches `main`, install from `github:YanitzMike/AgentShift#dot/check-handoff-drift` instead. Check the installed version with `agentshift --version`.
 
 ### Try without a subscription
 

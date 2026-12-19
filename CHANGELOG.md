@@ -1,5 +1,12 @@
 # Changes
 
+## 0.2.3-rc.1 · Preview
+
+- Show which Git checks are missing from older handoffs in strict mode, with a concrete re-export hint.
+- Add local, subscription-free onboarding in English and Russian.
+- Show per-command help outside Git without touching local handoffs.
+- Refuse non-interactive client launches before printing saved handoff text.
+
 ## 0.2.2 · Beta
 
 - Detect pending Git operations and changed unresolved index stages, even when ordinary Git status is unchanged.
